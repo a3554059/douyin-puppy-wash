@@ -8,11 +8,11 @@ import {
   getBeforeSnapCanvas,
   scrubAtDesignPoint,
   triggerShowerRinse,
+  petCleanPuppy,
   selectPuppy,
   nextPuppy,
   resetPointerState,
   toggleMute,
-  stepCommonVisuals,
   drawBathroomStage,
   drawRoundedPill,
   drawGlossyButton,
@@ -31,8 +31,8 @@ export function createScene() {
   let switchBtn = null;
   let nextBtn = null;
   let replayBtn = null;
-  let topBarY = 128;
-  let bottomDockY = 1140;
+  let topBarY = 198;
+  let bottomDockY = 1340;
 
   function layout() {
     if (!app) return;
@@ -58,10 +58,7 @@ export function createScene() {
     unmount() {
       resetPointerState();
     },
-    update(dt) {
-      stepCommonVisuals(0, app);
-      void dt;
-    },
+    update() {},
     onPointer(type, p) {
       if (!app) return;
       if (type === 'pointerdown') {
@@ -83,6 +80,10 @@ export function createScene() {
             selectPuppy(state.puppyIndex, true);
             app.invalidate();
             return;
+          }
+          // 洗完后点击干净小狗触发“摸头杀”弹跳+冒爱心+轻叫！
+          if (petCleanPuppy(p.x, p.y, app)) {
+            app.invalidate();
           }
           return;
         }
@@ -119,7 +120,8 @@ export function createScene() {
       const isCelebrate = state.phase === 'celebrate';
       drawBathroomStage(ctx, app, {
         showGuideSponge: state.phase === 'scrub',
-        stageYOffset: isCelebrate ? -170 : 0,
+        stageYOffset: 0,
+        isCelebrate,
       });
 
       drawTopHud(ctx, app, topBarY, muteBtn, switchBtn, isCelebrate);
