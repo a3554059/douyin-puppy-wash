@@ -141,12 +141,25 @@ export const PUPPIES = [
   },
 ];
 
+export const GACHA_COST = 80;
+
+export const SHOP_RANKS = [
+  { level: 1, title: '新手洗狗学徒', minXp: 0 },
+  { level: 2, title: '泡泡巧手达人', minXp: 50 },
+  { level: 3, title: '萌宠SPA主理人', minXp: 130 },
+  { level: 4, title: '网红宠物店长', minXp: 240 },
+  { level: 5, title: '皇冠洗护宗师', minXp: 400 },
+];
+
 export const ACCESSORIES = [
-  { id: 'none', label: '原味' },
-  { id: 'flower', label: '小红花' },
-  { id: 'shades', label: '酷墨镜' },
-  { id: 'cap', label: '粉浴帽' },
-  { id: 'bowtie', label: '蝴蝶结' },
+  { id: 'none', label: '原味', rarity: 'N' },
+  { id: 'flower', label: '小红花', rarity: 'N' },
+  { id: 'shades', label: '酷墨镜', rarity: 'N' },
+  { id: 'cap', label: '粉浴帽', rarity: 'N' },
+  { id: 'bowtie', label: '蝴蝶结', rarity: 'R' },
+  { id: 'berry', label: '草莓夹', rarity: 'SR' },
+  { id: 'halo', label: '天使环', rarity: 'SR' },
+  { id: 'crown', label: '金皇冠', rarity: 'SSR' },
 ];
 
 const PET_LINES = [
@@ -176,7 +189,7 @@ export const assets = {
 export const state = {
   time: 0,
   puppyIndex: 0,
-  // 完整 4 步宠物 SPA 循环：scrub(香氛搓泥) -> rinse(3D花洒) -> shaking(甩水珠) -> dry(3D吹干) -> comb(3D梳毛) -> celebrate
+  // 完整 4 步宠物 SPA 循环：scrub(香氛搓泥+挖宝+FEVER) -> rinse(3D花洒) -> shaking(互动甩水) -> dry(3D吹干) -> comb(3D梳毛) -> celebrate
   phase: 'scrub',
   phaseTime: 0,
   stepPercent: 0,
@@ -185,13 +198,25 @@ export const state = {
   // 香味选择
   scentId: 'sakura',
   scentBurstTimer: 0,
-  // 极速计时器（首次触碰起表，绝不判负！）
+  // 极速计时器
   timerRunning: false,
   elapsedSec: 0,
   durationSec: 0,
-  bestSec: 0, // 云存档个人最快纪录（0 表示尚无纪录）
+  bestSec: 0,
   isNewRecord: false,
   muted: false,
+  // 上头成瘾循环：金爪币 + 店长段位 + 盲盒扭蛋 + FEVER 超级爆发
+  coins: 0,
+  runCoins: 0,
+  xp: 0,
+  ownedAccessories: ['none', 'flower', 'shades', 'cap'],
+  feverMeter: 0,
+  feverTimer: 0,
+  shakeBonusClaimed: false,
+  gachaReveal: null,
+  showPolaroid: false,
+  polaroidPop: 0,
+  treatCount: 0,
   // 评级与连击
   eyeHitCount: 0,
   eyeSquintTimer: 0,
@@ -234,15 +259,19 @@ export const state = {
   toolTilt: 0,
   lastVibeAt: 0,
   lastProgressCheckAt: 0,
-  // 彩蛋 / 障碍 / 第4步炸毛簇
+  // 彩蛋 / 障碍 / 泥里盲盒宝物 / 炸毛簇
   foundEggs: {},
   toastText: '',
   toastTimer: 0,
   debris: [],
   clumps: [],
-  tufts: [], // 吹干后的 6 处可爱炸毛小呆毛（用3D梳子梳顺！）
+  treasures: [],
+  tufts: [],
   // 粒子
   foam: [],
+  combTrail: [],
+  flyingCoins: [],
+  flyingTreats: [],
   slidingBubbles: [],
   waterRipples: [],
   steamPuffs: [],
@@ -491,6 +520,35 @@ export function playStepChime(notes = [587.3, 784.0, 987.8]) {
   });
 }
 
+export function playCoinChime() {
+  const ac = ensureAudio();
+  if (!ac) return;
+  [987.77, 1318.51].forEach((freq, idx) => {
+    try {
+      const osc = ac.createOscillator(); const gain = ac.createGain(); const t = ac.currentTime + idx * 0.055;
+      osc.type = 'sine'; osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(0.075, t + 0.01); gain.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+      osc.connect(gain); gain.connect(ac.destination); osc.start(t); osc.stop(t + 0.21);
+    } catch (_) {}
+  });
+}
+
+export function playChompSound() {
+  const ac = ensureAudio();
+  if (!ac || !noiseBuffer) return;
+  [0, 0.11].forEach((offset) => {
+    try {
+      const src = ac.createBufferSource(); src.buffer = noiseBuffer;
+      const filter = ac.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 1350; filter.Q.value = 1.8;
+      const gain = ac.createGain(); const t = ac.currentTime + offset;
+      gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(0.095, t + 0.012); gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+      src.connect(filter); filter.connect(gain); gain.connect(ac.destination);
+      src.start(t, Math.random() * 0.4, 0.09);
+    } catch (_) {}
+  });
+  playHappyYip();
+}
+
 // ---------- 资产预加载 ----------
 export function preloadCoreAssets(onReady) {
   ensureOffscreens();
@@ -660,6 +718,23 @@ export function buildMudForPuppy(idx, withFeedPreviewHook = false) {
     hp: cfg.clumpKind === 'burr' ? 2 : 3, maxHp: cfg.clumpKind === 'burr' ? 2 : 3,
     r: cfg.clumpKind === 'burr' ? 17 : 19, popped: false, wobble: 0,
   }));
+  // 每只脏狗泥里随机埋 3 件盲盒宝物（避开眼睛，搓到直接叮当挖出飞金币！）
+  const treasurePool = [
+    { name: '金骨头', coins: 25 },
+    { name: '幸运星扣', coins: 20 },
+    { name: '四叶草徽章', coins: 25 },
+    { name: '迷你金贝壳', coins: 20 },
+    { name: '小钻石扣', coins: 30 },
+  ];
+  const treasureSpots = [
+    { u: 0.28 + Math.random() * 0.08, v: 0.54 + Math.random() * 0.08 },
+    { u: 0.64 + Math.random() * 0.08, v: 0.56 + Math.random() * 0.08 },
+    { u: 0.44 + Math.random() * 0.12, v: 0.74 + Math.random() * 0.06 },
+  ];
+  state.treasures = treasureSpots.map((sp, i) => {
+    const pick = treasurePool[(idx * 2 + i + Math.floor(Math.random() * 2)) % treasurePool.length];
+    return { u: sp.u, v: sp.v, name: pick.name, coins: pick.coins, found: false };
+  });
   state.tufts = [];
 
   if (withFeedPreviewHook && cfg.hookStroke && cfg.hookStroke.length > 0) {
@@ -691,6 +766,14 @@ export function buildMudForPuppy(idx, withFeedPreviewHook = false) {
   state.timerRunning = false;
   state.elapsedSec = 0;
   state.isNewRecord = false;
+  state.runCoins = 0;
+  state.feverMeter = 0;
+  state.feverTimer = 0;
+  state.shakeBonusClaimed = false;
+  state.showPolaroid = false;
+  state.polaroidPop = 0;
+  state.gachaReveal = null;
+  state.duck.squeaks = 0;
   state.eyeHitCount = 0;
   state.eyeSquintTimer = 0;
   state.eyeCooldown = 0;
@@ -712,6 +795,9 @@ export function buildMudForPuppy(idx, withFeedPreviewHook = false) {
   state.fluffGlow = 0;
   state.windPush = 0;
   state.foam = [];
+  state.combTrail = [];
+  state.flyingCoins = [];
+  state.flyingTreats = [];
   state.slidingBubbles = [];
   state.waterRipples = [];
   state.steamPuffs = [];
@@ -848,7 +934,7 @@ function enterCombStage(app) {
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
 
-// ---------- 完成全部 4 步 SPA + 计算极速纪录与段位 ----------
+// ---------- 完成全部 4 步 SPA + 结算悬赏金爪币、店长经验与极速纪录 ----------
 function finishAllWash(app) {
   wetCtx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
   mudCtx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
@@ -863,10 +949,14 @@ function finishAllWash(app) {
   state.fluffGlow = 1;
   state.sheenSweep = 1.0;
   state.blissEyeTimer = 1.8;
+  state.feverTimer = 0;
+  state.feverMeter = 0;
   state.windPush = 0;
   state.hintSpot = null;
   state.foam = [];
   state.windStreaks = [];
+  state.showPolaroid = false;
+  state.gachaReveal = null;
   resetPointerState();
 
   if (state.bestSec <= 0 || state.durationSec < state.bestSec) {
@@ -877,29 +967,41 @@ function finishAllWash(app) {
   }
 
   const wasSSRUnlocked = isSSRUnlocked();
+  const prevRank = getShopRankInfo().rank.title;
+  const curPuppy = getCurrentPuppy();
   state.washedCount += 1;
-  const id = getCurrentPuppy().id;
-  if (!state.unlockedIds.includes(id)) state.unlockedIds.push(id);
+  if (!state.unlockedIds.includes(curPuppy.id)) state.unlockedIds.push(curPuppy.id);
 
+  let gradeBonus = 70;
   if (state.eyeHitCount === 0 && state.durationSec <= 25) {
-    state.gradeRank = 'SSS'; state.gradeStars = 3; state.gradeTitle = '极速金牌SPA大师';
+    state.gradeRank = 'SSS'; state.gradeStars = 3; state.gradeTitle = '极速金牌SPA大师'; gradeBonus = 110;
   } else if (state.eyeHitCount === 0) {
-    state.gradeRank = 'SS'; state.gradeStars = 3; state.gradeTitle = '细心温柔宠狗天使';
+    state.gradeRank = 'SS'; state.gradeStars = 3; state.gradeTitle = '细心温柔宠狗天使'; gradeBonus = 95;
   } else if (state.durationSec <= 25) {
-    state.gradeRank = 'S+'; state.gradeStars = 2; state.gradeTitle = '闪电手速洗狗侠';
+    state.gradeRank = 'S+'; state.gradeStars = 2; state.gradeTitle = '闪电手速洗狗侠'; gradeBonus = 85;
   } else if (state.eyeHitCount <= 2) {
-    state.gradeRank = 'S'; state.gradeStars = 2; state.gradeTitle = '治愈系泡泡洗护师';
+    state.gradeRank = 'S'; state.gradeStars = 2; state.gradeTitle = '治愈系泡泡洗护师'; gradeBonus = 75;
   } else {
-    state.gradeRank = 'A+'; state.gradeStars = 2; state.gradeTitle = '暴力冲眼搓澡战神';
+    state.gradeRank = 'A+'; state.gradeStars = 2; state.gradeTitle = '暴力冲眼搓澡战神'; gradeBonus = 65;
   }
+
+  const totalBounty = curPuppy.isSSR ? gradeBonus * 2 : gradeBonus;
+  const rect = state.stageRect;
+  awardCoins(rect.x + rect.size * 0.5, rect.y + rect.size * 0.38, totalBounty, `完工赏金 +${totalBounty}币!`);
+
+  // 店长经验值成长：每次结算逼近下一级，触发“再洗一只就升级”的上头感！
+  state.xp += state.gradeStars === 3 ? 55 : 45;
+  const newRank = getShopRankInfo().rank.title;
 
   if (!wasSSRUnlocked && isSSRUnlocked()) {
     state.petBubbleText = '已解锁隐藏SSR·皇冠星宝！';
+    state.petBubbleTimer = 4.2;
+  } else if (newRank !== prevRank) {
+    state.petBubbleText = `恭喜晋升「${newRank}」！`;
     state.petBubbleTimer = 4.0;
   }
 
   playStepChime([523.25, 659.25, 783.99, 1046.5]);
-  const rect = state.stageRect;
   spawnSparkleBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.35, 32, getCurrentScent().sparkle);
   spawnConfettiBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.25, 28);
   spawnHearts(rect.x + rect.size * 0.5, rect.y + rect.size * 0.26, 8);
@@ -1024,7 +1126,36 @@ export function tapRubberDuck(px, py, app) {
   playDuckSqueak();
   spawnFoamBurst(pos.x - 10, pos.y - 14, 7);
   spawnSparkleBurst(pos.x, pos.y - 18, 6, '#ffe169');
-  spawnPopText(pos.x - 8, pos.y - 34, state.duck.squeaks % 3 === 0 ? '嘎嘎超开心!' : '嘎嘎!', '#d97a16');
+  if (state.duck.squeaks <= 3) {
+    awardCoins(pos.x, pos.y - 16, 5, '嘎嘎! +5币');
+  } else {
+    spawnPopText(pos.x - 8, pos.y - 34, state.duck.squeaks % 3 === 0 ? '嘎嘎超开心!' : '嘎嘎!', '#d97a16');
+  }
+  if (app && typeof app.vibrate === 'function') app.vibrate();
+  return true;
+}
+
+export function tapShakeBoost(px, py, app) {
+  if (state.phase !== 'shaking') return false;
+  state.phaseTime = Math.min(0.75, state.phaseTime + 0.16);
+  state.squishVel = 3.0;
+  playHappyYip();
+  const r = state.stageRect;
+  const cx = r.x + r.size * 0.5, cy = r.y + r.size * 0.45;
+  const rainbow = ['#ff9ec0', '#ffd23f', '#62c8f5', '#7be3b5', '#c68eff'];
+  for (let i = 0; i < 12; i++) {
+    const ang = Math.random() * Math.PI * 2, spd = 240 + Math.random() * 240;
+    state.droplets.push({
+      x: cx + Math.cos(ang) * 70, y: cy + Math.sin(ang) * 70,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 110,
+      r: 5 + Math.random() * 4, color: rainbow[i % rainbow.length],
+      life: 0, maxLife: 0.65, gravity: 480,
+    });
+  }
+  if (!state.shakeBonusClaimed) {
+    state.shakeBonusClaimed = true;
+    awardCoins(cx, cy - 30, 15, '彩虹甩水! +15币');
+  }
   if (app && typeof app.vibrate === 'function') app.vibrate();
   return true;
 }
@@ -1033,12 +1164,14 @@ export function takeCelebratePhoto(app) {
   if (state.phase !== 'celebrate') return false;
   state.photoTakenCount += 1;
   state.cameraFlash = 1.0;
+  state.showPolaroid = true;
+  state.polaroidPop = 0;
   state.squishVel = 3.1;
   state.earWiggle = 1.0;
   state.happyTimer = 1.8;
   state.blissEyeTimer = 1.7;
   state.sheenSweep = 1.0;
-  const lines = ['咔嚓！香香狗大片出炉！', '哇！这张萌化啦！', '美颜暴击，已定格！'];
+  const lines = ['咔嚓！拍立得大片出炉！', '哇！这张萌化啦！', '美颜暴击，已定格！'];
   state.petBubbleText = lines[(state.photoTakenCount - 1) % lines.length];
   state.petBubbleTimer = 2.6;
   playShutterSound();
@@ -1051,14 +1184,121 @@ export function takeCelebratePhoto(app) {
   return true;
 }
 
-// ---------- 统一交互入口（4 步完整 SPA！） ----------
+export function closePolaroid() {
+  state.showPolaroid = false;
+}
+
+export function feedPuppyTreat(app) {
+  if (state.phase !== 'celebrate') return false;
+  if (state.flyingTreats.length >= 3) return false;
+  const r = state.stageRect;
+  const tx = r.x + r.size * 0.5, ty = r.y + r.size * 0.49;
+  state.flyingTreats.push({
+    x0: 84, y0: 736, tx, ty, rot: -0.4, life: 0, maxLife: 0.42,
+  });
+  playBubblePop(1.2);
+  if (app && typeof app.vibrate === 'function') app.vibrate();
+  return true;
+}
+
+export function openGachaCapsule(app) {
+  if (state.coins < GACHA_COST) return false;
+  state.coins -= GACHA_COST;
+  const locked = ACCESSORIES.filter((a) => a.id !== 'none' && !state.ownedAccessories.includes(a.id));
+  let picked = null;
+  let isDup = false;
+  let bonusCoins = 0;
+  if (locked.length > 0) {
+    picked = locked[Math.floor(Math.random() * locked.length)];
+    state.ownedAccessories.push(picked.id);
+    state.accessory = picked.id;
+  } else {
+    const pool = ACCESSORIES.filter((a) => a.id !== 'none');
+    picked = pool[Math.floor(Math.random() * pool.length)];
+    isDup = true;
+    bonusCoins = 50;
+    state.coins += bonusCoins;
+    state.accessory = picked.id;
+  }
+  state.gachaReveal = { acc: picked, isDup, bonusCoins, timer: 0 };
+  state.squishVel = 2.8;
+  state.blissEyeTimer = 1.6;
+  state.sheenSweep = 1.0;
+  playStepChime([523.25, 659.25, 783.99, 1046.5, 1318.5]);
+  spawnConfettiBurst(DESIGN_W * 0.5, DESIGN_H * 0.44, 34);
+  spawnSparkleBurst(DESIGN_W * 0.5, DESIGN_H * 0.44, 24, '#ffe169');
+  if (app && typeof app.vibrate === 'function') app.vibrate();
+  if (app && app.cloud && typeof app.cloud.scheduleSave === 'function') app.cloud.scheduleSave();
+  return true;
+}
+
+export function closeGachaReveal() {
+  state.gachaReveal = null;
+}
+
+export function getShopRankInfo() {
+  let rank = SHOP_RANKS[0];
+  let nextRank = SHOP_RANKS[1];
+  for (let i = 0; i < SHOP_RANKS.length; i++) {
+    if (state.xp >= SHOP_RANKS[i].minXp) {
+      rank = SHOP_RANKS[i];
+      nextRank = SHOP_RANKS[i + 1] || null;
+    }
+  }
+  const progress = nextRank
+    ? Math.max(0, Math.min(1, (state.xp - rank.minXp) / Math.max(1, nextRank.minXp - rank.minXp)))
+    : 1;
+  const needDogs = nextRank ? Math.max(1, Math.ceil((nextRank.minXp - state.xp) / 45)) : 0;
+  return { rank, nextRank, progress, needDogs };
+}
+
+export function getNextCustomerInfo() {
+  let target = (state.puppyIndex + 1) % PUPPIES.length;
+  const ssrOpen = isSSRUnlocked();
+  if (PUPPIES[target].isSSR && !ssrOpen) target = 0;
+  const p = PUPPIES[target];
+  const bounty = p.isSSR ? 160 : (p.clumpKind === 'burr' ? 110 : 90);
+  return {
+    idx: target,
+    puppy: p,
+    bounty,
+    teaser: p.isSSR
+      ? `下位排队：SSR皇冠${p.name}（双倍悬赏 ${bounty}币！）`
+      : `下位排队：${p.name}·${p.story}（悬赏 ${bounty}币）`,
+  };
+}
+
+function awardCoins(x, y, amount, popLabel) {
+  state.coins += amount;
+  state.runCoins += amount;
+  const count = Math.min(7, Math.max(2, Math.ceil(amount / 12)));
+  for (let i = 0; i < count; i++) {
+    if (state.flyingCoins.length > 36) state.flyingCoins.shift();
+    state.flyingCoins.push({
+      x0: x + (Math.random() - 0.5) * 34,
+      y0: y + (Math.random() - 0.5) * 24,
+      tx: 620,
+      ty: 270,
+      arcX: (Math.random() - 0.5) * 90,
+      life: -i * 0.045,
+      maxLife: 0.56 + Math.random() * 0.14,
+    });
+  }
+  if (popLabel) spawnPopText(x, y - 16, popLabel, '#c96f1e');
+  playCoinChime();
+}
+
+// ---------- 统一交互入口（4 步完整 SPA + FEVER 爆发 + 泥里挖宝！） ----------
 export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance = true) {
+  if (state.phase === 'shaking') {
+    if (isTapBurst) return tapShakeBoost(px, py, app);
+    return false;
+  }
   if (state.phase !== 'scrub' && state.phase !== 'rinse' && state.phase !== 'dry' && state.phase !== 'comb') return false;
   if (mudInitializedFor !== state.puppyIndex) {
     if (!buildMudForPuppy(state.puppyIndex, false)) return false;
   }
 
-  // 点到或刷到浴缸小黄鸭触发互动嘎嘎！
   const duckPos = getDuckPosition();
   if (Math.hypot(px - duckPos.x, py - duckPos.y) <= (isTapBurst ? 48 : 34)) {
     if (state.duck.bounce <= 0.15) {
@@ -1093,9 +1333,11 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
     state.comboHeat = Math.min(1, state.comboHeat + 0.05);
   }
 
-  // ===== 第 1 步：香氛海绵搓泥 =====
+  // ===== 第 1 步：香氛海绵搓泥 + 挖宝 + FEVER 超级泡泡大爆发 =====
   if (state.phase === 'scrub') {
-    const brushR = isTapBurst ? 70 : (state.comboHeat > 0.6 ? 54 : 50);
+    const isFever = state.feverTimer > 0;
+    const baseR = isTapBurst ? 72 : (state.comboHeat > 0.6 ? 55 : 51);
+    const brushR = isFever ? Math.round(baseR * 1.56) : baseR;
     const hitMud = sampleTrackHasAlpha(mudTrackCtx, u, v, 4, 48);
     const cleanImg = assets.puppies[state.puppyIndex] && assets.puppies[state.puppyIndex].img;
     const scent = getCurrentScent();
@@ -1106,6 +1348,36 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       }
     });
 
+    // 连击蓄力 FEVER：连续搓泥攒满即触发 2.8 秒「超级泡泡大爆发」！
+    if (hitMud && !isFever && allowAutoAdvance) {
+      state.feverMeter = Math.min(1, state.feverMeter + (isTapBurst ? 0.09 : Math.min(0.085, dist * 0.0022)));
+      if (state.feverMeter >= 1) {
+        state.feverMeter = 0;
+        state.feverTimer = 2.8;
+        state.squishVel = 2.8;
+        state.blissEyeTimer = 1.2;
+        triggerStageBanner('超级泡泡大爆发！', '黄金大海绵 1.6x 爽搓全场！', '#e88224', 1.45);
+        playStepChime([523.25, 659.25, 783.99, 1046.5, 1318.5]);
+        spawnConfettiBurst(px, py - 24, 18);
+        spawnSparkleBurst(px, py, 16, '#ffe169');
+        if (app && typeof app.vibrate === 'function') app.vibrate();
+      }
+    }
+
+    // 泥里盲盒挖宝：搓到藏金点直接挖出稀有小宝物 + 飞金爪币！
+    for (const tr of state.treasures) {
+      if (!tr.found && Math.hypot(tr.u * SPRITE_SIZE - u, tr.v * SPRITE_SIZE - v) < brushR + 18) {
+        tr.found = true;
+        const tx = rect.x + tr.u * rect.size, ty = rect.y + tr.v * rect.size;
+        state.squishVel = 2.3;
+        state.earWiggle = 1.0;
+        spawnSparkleBurst(tx, ty, 16, '#ffe169');
+        spawnConfettiBurst(tx, ty - 10, 10);
+        awardCoins(tx, ty, tr.coins, `挖到${tr.name}! +${tr.coins}币`);
+        vibrateThrottled(app, 60);
+      }
+    }
+
     for (const d of state.debris) {
       if (!d.detached && Math.hypot(d.u * SPRITE_SIZE - u, d.v * SPRITE_SIZE - v) < brushR + 28) {
         d.detached = true; d.vx = (Math.random() - 0.5) * 240; d.vy = -130 - Math.random() * 100; d.vr = (Math.random() - 0.5) * 9;
@@ -1114,15 +1386,15 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
     }
     for (const c of state.clumps) {
       if (!c.popped && Math.hypot(c.u * SPRITE_SIZE - u, c.v * SPRITE_SIZE - v) < brushR + c.r + 6) {
-        if (isTapBurst || dist > 14) {
-          c.hp -= 1; c.wobble = 1.0;
+        if (isTapBurst || dist > 14 || isFever) {
+          c.hp -= isFever ? 2 : 1; c.wobble = 1.0;
           if (c.hp <= 0) {
             c.popped = true;
             state.squishVel = 2.6;
             const cx = rect.x + c.u * rect.size, cy = rect.y + c.v * rect.size;
             spawnSparkleBurst(cx, cy, 14, scent.sparkle);
             spawnMudFlecks(cx, cy, 12);
-            spawnPopText(cx, cy - 16, c.kind === 'burr' ? '啵！苍耳掉啦' : '泥球搓爆啦！', '#d96628');
+            awardCoins(cx, cy, 10, c.kind === 'burr' ? '啵！苍耳+10币' : '泥球爆! +10币');
             playStepChime([680, 1020]);
           }
         }
@@ -1136,14 +1408,15 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
     playScrubSound(hitMud);
 
     if (hitMud) {
-      const feverExtra = state.comboHeat > 0.65 ? 2 : 0;
+      const feverExtra = isFever ? 5 : (state.comboHeat > 0.65 ? 2 : 0);
       spawnFoamBurst(px, py, (isTapBurst ? 11 : 4) + feverExtra);
       spawnMudFlecks(px, py, isTapBurst ? 6 : 2);
-      if (scent.id === 'sakura' && Math.random() < 0.38) spawnPetal(px, py, '#ffa8c8');
+      if (isFever) spawnSparkleBurst(px, py, 3, '#ffe169');
+      else if (scent.id === 'sakura' && Math.random() < 0.38) spawnPetal(px, py, '#ffa8c8');
       else if (scent.id === 'peach' && Math.random() < 0.28) spawnHearts(px, py - 10, 1, '#ff9e66');
       else if (Math.random() < 0.28) spawnSparkleBurst(px, py, 2, scent.sparkle);
-      if (Math.random() < 0.25 || isTapBurst) playBubblePop(1 + state.comboHeat * 0.42);
-      vibrateThrottled(app, 110);
+      if (Math.random() < 0.25 || isTapBurst || isFever) playBubblePop((isFever ? 1.35 : 1) + state.comboHeat * 0.42);
+      vibrateThrottled(app, isFever ? 75 : 110);
     } else if (Math.random() < 0.4 || isTapBurst) {
       spawnFoamBurst(px, py, isTapBurst ? 4 : 1);
     }
@@ -1159,7 +1432,7 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (allowAutoAdvance && cleanRatio >= SCRUB_DONE_RATIO) enterRinseStage(app);
     }
   }
-  // ===== 第 2 步：手控 3D 花洒冲泡（水流滑落融泡 + 水花涟漪） =====
+  // ===== 第 2 步：手控 3D 花洒冲泡 =====
   else if (state.phase === 'rinse') {
     const brushR = isTapBurst ? 86 : 68;
     const hitFoam = sampleTrackHasAlpha(foamTrackCtx, u, v, 5, 38);
@@ -1170,7 +1443,6 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
     state.happyTimer = Math.max(state.happyTimer, 0.5);
     playWaterSpraySound();
 
-    // 水花溅射 + 冲点涟漪环
     if (isTapBurst || Math.random() < 0.45) {
       spawnWaterRipple(px + (Math.random() - 0.5) * 28, py + (Math.random() - 0.5) * 22);
     }
@@ -1183,7 +1455,6 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       });
     }
     if (hitFoam) {
-      // 真实融化泡泡向下滑落入盆
       spawnSlidingBubbles(px, py, isTapBurst ? 5 : 2);
       vibrateThrottled(app, 120);
     }
@@ -1198,13 +1469,12 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (rinseRatio >= RINSE_DONE_RATIO) triggerShakeToDry(app);
     }
   }
-  // ===== 第 3 步：3D 吹风机暖风吹干（双向风压 + 温暖上升蒸汽） =====
+  // ===== 第 3 步：3D 吹风机暖风吹干 =====
   else if (state.phase === 'dry') {
     const brushR = isTapBurst ? 90 : 72;
     const hitWet = sampleTrackHasAlpha(wetTrackCtx, u, v, 5, 22);
     eraseStroke(wetCtx, wetTrackCtx, fromU, fromV, dx, dy, steps, brushR, 0.94);
 
-    // 根据吹风机位置做真实双向风压偏摆
     const sideDir = px >= rect.x + rect.size * 0.5 ? -1 : 1;
     state.windPush = Math.max(-0.088, Math.min(0.088, state.windPush + sideDir * 0.032));
     state.squishVel = Math.max(state.squishVel, 1.15);
@@ -1241,11 +1511,14 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (dryRatio >= DRY_DONE_RATIO) enterCombStage(app);
     }
   }
-  // ===== 第 4 步：3D 焦糖木柄气垫梳·五声音阶顺毛抛光 + 丝滑扫光！ =====
+  // ===== 第 4 步：3D 焦糖木柄气垫梳·五声音阶顺毛抛光 + 流光拖尾！ =====
   else if (state.phase === 'comb') {
     playCombBrushSound();
     state.squishVel = Math.max(state.squishVel, 1.35);
     state.happyTimer = Math.max(state.happyTimer, 0.75);
+
+    if (state.combTrail.length > 18) state.combTrail.shift();
+    state.combTrail.push({ x: px, y: py, life: 0, maxLife: 0.34 });
 
     const scent = getCurrentScent();
     if (Math.random() < 0.48 || isTapBurst) {
@@ -1453,6 +1726,8 @@ export function stepCommonVisuals(dt, appRef) {
 
   state.windPush += (0 - state.windPush) * Math.min(1, dt * 8);
   state.comboHeat = Math.max(0, state.comboHeat - dt * 0.35);
+  if (state.feverTimer > 0) state.feverTimer = Math.max(0, state.feverTimer - dt);
+  else state.feverMeter = Math.max(0, state.feverMeter - dt * 0.08);
 
   if (state.duck.bounce > 0) state.duck.bounce = Math.max(0, state.duck.bounce - dt * 2.2);
   if (state.stageBanner.timer > 0) state.stageBanner.timer = Math.max(0, state.stageBanner.timer - dt);
@@ -1460,6 +1735,8 @@ export function stepCommonVisuals(dt, appRef) {
   if (state.sheenSweep > 0) state.sheenSweep = Math.max(0, state.sheenSweep - dt * 1.45);
   if (state.cameraFlash > 0) state.cameraFlash = Math.max(0, state.cameraFlash - dt * 2.6);
   if (state.scentBurstTimer > 0) state.scentBurstTimer = Math.max(0, state.scentBurstTimer - dt);
+  if (state.showPolaroid) state.polaroidPop = Math.min(1, state.polaroidPop + dt * 5.2);
+  if (state.gachaReveal) state.gachaReveal.timer += dt;
 
   if (state.happyTimer > 0) state.happyTimer = Math.max(0, state.happyTimer - dt);
   if (state.earWiggle > 0) state.earWiggle = Math.max(0, state.earWiggle - dt * 1.4);
@@ -1479,6 +1756,32 @@ export function stepCommonVisuals(dt, appRef) {
     if (d.detached && d.alpha > 0) {
       d.vy += 680 * dt; d.u += (d.vx * dt) / SPRITE_SIZE; d.v += (d.vy * dt) / SPRITE_SIZE;
       d.rot += d.vr * dt; d.alpha = Math.max(0, d.alpha - dt * 1.3);
+    }
+  }
+  for (let i = state.combTrail.length - 1; i >= 0; i--) {
+    const ct = state.combTrail[i]; ct.life += dt;
+    if (ct.life >= ct.maxLife) state.combTrail.splice(i, 1);
+  }
+  for (let i = state.flyingCoins.length - 1; i >= 0; i--) {
+    const fc = state.flyingCoins[i]; fc.life += dt;
+    if (fc.life >= fc.maxLife) state.flyingCoins.splice(i, 1);
+  }
+  for (let i = state.flyingTreats.length - 1; i >= 0; i--) {
+    const tr = state.flyingTreats[i]; tr.life += dt;
+    if (tr.life >= tr.maxLife) {
+      state.flyingTreats.splice(i, 1);
+      state.treatCount += 1;
+      state.squishVel = 2.9;
+      state.blissEyeTimer = 1.4;
+      state.happyTimer = 1.6;
+      state.sheenSweep = 1.0;
+      const lines = ['咔嚓真香！最爱吃小骨头！', '汪呜~再来一块嘛！', '幸福到尾巴转圈圈！'];
+      state.petBubbleText = lines[(state.treatCount - 1) % lines.length];
+      state.petBubbleTimer = 2.4;
+      playChompSound();
+      spawnHearts(tr.tx, tr.ty - 20, 6);
+      spawnSparkleBurst(tr.tx, tr.ty, 10, '#ffe169');
+      spawnPopText(tr.tx, tr.ty - 32, '咔嚓真香!', '#d9701e');
     }
   }
   for (let i = state.slidingBubbles.length - 1; i >= 0; i--) {
@@ -1528,7 +1831,7 @@ export function stepCommonVisuals(dt, appRef) {
 
   if (state.phase === 'shaking') {
     state.phaseTime += dt;
-    state.shakeAngle = Math.sin(state.phaseTime * 42) * 0.14 * (1 - state.phaseTime / 0.8);
+    state.shakeAngle = Math.sin(state.phaseTime * 42) * 0.14 * (1 - state.phaseTime / 0.85);
     const rect = state.stageRect;
     const cx = rect.x + rect.size * 0.5, cy = rect.y + rect.size * 0.48;
     for (let i = 0; i < 3; i++) {
@@ -1540,7 +1843,7 @@ export function stepCommonVisuals(dt, appRef) {
         life: 0, maxLife: 0.62, gravity: 520,
       });
     }
-    if (state.phaseTime >= 0.8) { state.shakeAngle = 0; enterDryStage(appRef); }
+    if (state.phaseTime >= 0.85) { state.shakeAngle = 0; enterDryStage(appRef); }
   } else if (state.phase === 'celebrate') {
     state.phaseTime += dt;
   }
@@ -1557,9 +1860,22 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
   }
 
-  // 香氛微光氛围底染（切换不同香氛时柔光呼应）
+  // 右侧窗户洒下的电影级动态暖阳光柱（轻微流动呼吸感）
+  drawWindowSunbeams(ctx);
+
+  // 香氛微光 / FEVER 黄金狂热氛围底染
   const curScent = getCurrentScent();
-  if (state.scentBurstTimer > 0) {
+  if (state.feverTimer > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.22 + Math.sin(state.time * 12) * 0.06;
+    const fg = ctx.createRadialGradient(DESIGN_W * 0.5, DESIGN_H * 0.52, 60, DESIGN_W * 0.5, DESIGN_H * 0.52, 470);
+    fg.addColorStop(0, '#ffe875');
+    fg.addColorStop(0.55, '#ff9ec0');
+    fg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
+  } else if (state.scentBurstTimer > 0) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.28, state.scentBurstTimer * 0.4);
     const sg = ctx.createRadialGradient(DESIGN_W * 0.5, DESIGN_H * 0.52, 40, DESIGN_W * 0.5, DESIGN_H * 0.52, 420);
@@ -1572,9 +1888,9 @@ export function drawBathroomStage(ctx, app, options = {}) {
 
   for (const b of state.ambientBubbles) drawIridescentBubble(ctx, b.x, b.y, b.r, b.alpha, curScent);
 
-  const size = isCelebrate ? 416 : 470;
+  const size = isCelebrate ? 396 : 470;
   const rx = (DESIGN_W - size) * 0.5 - (isCelebrate ? 0 : 6);
-  const ry = isCelebrate ? 366 : 592;
+  const ry = isCelebrate ? 346 : 592;
   state.stageRect = { x: rx, y: ry, size };
 
   const anchorX = rx + size * 0.5, anchorY = ry + size * 0.84;
@@ -1595,7 +1911,6 @@ export function drawBathroomStage(ctx, app, options = {}) {
   const sx = 1 + fluffBoost + state.squish * 0.085 - breath * 0.5;
   const sy = 1 + fluffBoost - state.squish * 0.075 + breath;
 
-  // 第 3 步刚甩完水时带可爱的湿身小哆嗦，吹干后逐渐消失变得暖融融
   const wetShiver = state.phase === 'dry' && state.stepPercent < 55
     ? Math.sin(state.time * 46) * 0.012 * (1 - state.stepPercent / 55)
     : 0;
@@ -1603,7 +1918,6 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ? state.shakeAngle
     : state.windPush + wetShiver + (state.happyTimer > 0 ? Math.sin(state.time * 18) * 0.025 : 0) + Math.sin(state.time * 10) * state.earWiggle * 0.045;
 
-  // 第 1 步前 40% 脏泥阶段：头顶飘两缕可爱搞笑的泥巴小气息（洗干净就消失！）
   if (!isCelebrate && state.phase === 'scrub' && state.stepPercent < 42) {
     const stinkAlpha = Math.max(0, (1 - state.stepPercent / 42) * 0.55);
     drawMudWispLines(ctx, anchorX, ry + size * 0.08, stinkAlpha);
@@ -1621,12 +1935,10 @@ export function drawBathroomStage(ctx, app, options = {}) {
     if (foamCanvas && (state.phase === 'scrub' || state.phase === 'rinse')) ctx.drawImage(foamCanvas, rx, ry, size, size);
     if (wetCanvas && state.phase === 'dry') ctx.drawImage(wetCanvas, rx, ry, size, size);
 
-    // 丝滑洗发水广告级高光扫掠（梳顺呆毛 / 通关 / 拍照时划过小狗毛发！）
     if (state.sheenSweep > 0 && sheenCanvas) {
       drawPuppySheenSweep(ctx, slot.img, rx, ry, size, state.sheenSweep);
     }
 
-    // 软萌腮红（舒服搓澡/梳毛/通关摸头时自然泛红，不怼眼才出！）
     if (cfg.eyes && cfg.eyes.length === 2 && state.eyeSquintTimer <= 0 && (state.happyTimer > 0 || isCelebrate)) {
       const blushAlpha = isCelebrate ? 0.34 : Math.min(0.42, state.happyTimer * 0.55);
       ctx.save();
@@ -1643,7 +1955,6 @@ export function drawBathroomStage(ctx, app, options = {}) {
       ctx.restore();
     }
 
-    // 享受眯眼笑 (^ ^)（梳顺呆毛/摸头杀/拍照定格时露出弯弯月牙笑眼！）
     if (state.blissEyeTimer > 0 && state.eyeSquintTimer <= 0 && cfg.eyes) {
       const ba = Math.min(1, state.blissEyeTimer * 2.8);
       ctx.save();
@@ -1666,8 +1977,22 @@ export function drawBathroomStage(ctx, app, options = {}) {
       ctx.restore();
     }
 
-    // 第 1 步障碍物
+    // 第 1 步障碍物 + 泥里埋藏的盲盒宝物微光！
     if (state.phase === 'scrub') {
+      for (const tr of state.treasures) {
+        if (tr.found) continue;
+        const tx = rx + tr.u * size, ty = ry + tr.v * size;
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 5.6 + tr.u * 12);
+        ctx.save();
+        // 藏在泥里的神秘金光闪点，勾着人想把它挖出来！
+        const tg = ctx.createRadialGradient(tx, ty, 2, tx, ty, 18 + pulse * 8);
+        tg.addColorStop(0, `rgba(255, 240, 130, ${0.55 + pulse * 0.35})`);
+        tg.addColorStop(1, 'rgba(255, 215, 70, 0)');
+        ctx.fillStyle = tg;
+        ctx.beginPath(); ctx.arc(tx, ty, 18 + pulse * 8, 0, Math.PI * 2); ctx.fill();
+        drawFourPointStar(ctx, tx, ty, 8 + pulse * 5, '#fff6b0', 0.8 + pulse * 0.2);
+        ctx.restore();
+      }
       for (const c of state.clumps) {
         if (c.popped) continue;
         const cx = rx + c.u * size, cy = ry + c.v * size;
@@ -1711,7 +2036,7 @@ export function drawBathroomStage(ctx, app, options = {}) {
       }
     }
 
-    // 第 4 步：升级版立体毛绒炸毛呆毛（柔和渐变毛束 + 顺毛柔光圈 + 小星光）
+    // 第 4 步：立体毛绒炸毛呆毛
     if (state.phase === 'comb') {
       for (const tf of state.tufts) {
         if (tf.done) continue;
@@ -1724,14 +2049,12 @@ export function drawBathroomStage(ctx, app, options = {}) {
         ctx.rotate(tf.angle + sway);
         ctx.scale(shrink, shrink);
 
-        // 柔和金光定位晕
         const hg = ctx.createRadialGradient(0, -8, 4, 0, -8, 28);
         hg.addColorStop(0, `rgba(255, 245, 198, ${0.42 + pulse * 0.25})`);
         hg.addColorStop(1, 'rgba(255, 245, 198, 0)');
         ctx.fillStyle = hg;
         ctx.beginPath(); ctx.arc(0, -8, 28, 0, Math.PI * 2); ctx.fill();
 
-        // 立体毛簇暗部投影 + 主色卷毛 + 奶油高光毛尖
         const furCol = cfg.furColor || '#d9984e';
         for (const [ox, cy1, tx1, ty1, w] of [[-10, -14, -18, -26, 9], [0, -18, 4, -34, 11], [10, -12, 20, -24, 9]]) {
           ctx.fillStyle = 'rgba(92, 52, 20, 0.22)';
@@ -1748,18 +2071,15 @@ export function drawBathroomStage(ctx, app, options = {}) {
           ctx.quadraticCurveTo(ox * 0.5 + w * 0.55, cy1 + 4, ox + w * 0.5, 6);
           ctx.closePath(); ctx.fill();
         }
-        // 高光毛丝
         ctx.strokeStyle = 'rgba(255, 252, 242, 0.9)';
         ctx.lineWidth = 2.6; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(-1, 3); ctx.quadraticCurveTo(-1, -15, 3, -29); ctx.stroke();
 
-        // 小指示星
         drawFourPointStar(ctx, 18, -26, 6 + pulse * 3, '#fff5b8', 0.92);
         ctx.restore();
       }
     }
 
-    // 柔边委屈闭眼 + 小汗滴
     if (state.eyeSquintTimer > 0 && cfg.eyes) {
       const ea = Math.min(1, state.eyeSquintTimer * 3);
       ctx.save(); ctx.globalAlpha = ea;
@@ -1785,7 +2105,6 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.restore();
   }
 
-  // 智能残点黄光圈
   if (!isCelebrate && state.hintSpot && (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb')) {
     const hx = rx + state.hintSpot.u * size, hy = ry + state.hintSpot.v * size;
     const pulse = 0.5 + 0.5 * Math.sin(state.time * 6.5);
@@ -1797,14 +2116,26 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.restore();
   }
 
-  // 前景浴缸泡泡 + 互动小黄鸭（点击/戳到会嘎嘎叫蹦跳！）
   if (!isCelebrate) {
     drawForegroundTubFoam(ctx, anchorX - 6, ry + size * 0.91);
     const duckPos = getDuckPosition();
     drawRubberDuck(ctx, duckPos.x, duckPos.y);
   }
 
-  // 第 2 步花洒滑落融化泡泡 & 水花涟漪环
+  // 第 4 步丝滑流光梳毛拖尾
+  if (state.combTrail.length > 1) {
+    ctx.save();
+    for (let i = 1; i < state.combTrail.length; i++) {
+      const prev = state.combTrail[i - 1], cur = state.combTrail[i];
+      const a = Math.max(0, 1 - cur.life / cur.maxLife);
+      ctx.strokeStyle = `rgba(255, 240, 168, ${a * 0.72})`;
+      ctx.lineWidth = 10 * a;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(cur.x, cur.y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   for (const sb of state.slidingBubbles) {
     const a = Math.max(0, 1 - sb.life / sb.maxLife);
     drawSculptedFoamBubble(ctx, sb.x, sb.y, sb.r * (0.65 + 0.35 * a), a * 0.85, sb.scent);
@@ -1819,7 +2150,6 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.restore();
   }
 
-  // 第 3 步暖风蒸汽卷
   for (const st of state.steamPuffs) {
     const p = st.life / st.maxLife;
     const a = Math.sin(p * Math.PI) * 0.42;
@@ -1858,6 +2188,24 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.fillRect(-cf.w * 0.5, -cf.h * 0.5, cf.w, cf.h);
     ctx.restore();
   }
+
+  // 抛物线投喂小骨头饼干！
+  for (const tr of state.flyingTreats) {
+    const p = tr.life / tr.maxLife;
+    const bx = tr.x0 + (tr.tx - tr.x0) * p;
+    const by = tr.y0 + (tr.ty - tr.y0) * p - Math.sin(p * Math.PI) * 145;
+    drawBiscuitBone(ctx, bx, by, tr.rot + p * 8, 1 - p * 0.25);
+  }
+
+  // 磁吸飞向右上角金库的金爪币！
+  for (const fc of state.flyingCoins) {
+    const p = fc.life / fc.maxLife;
+    const ep = p * p * (3 - 2 * p);
+    const cx = fc.x0 + (fc.tx - fc.x0) * ep + Math.sin(p * Math.PI) * fc.arcX;
+    const cy = fc.y0 + (fc.ty - fc.y0) * ep - Math.sin(p * Math.PI) * 85;
+    drawPawCoinIcon(ctx, cx, cy, 13 * (1 - p * 0.22));
+  }
+
   for (const s of state.sparkles) drawFourPointStar(ctx, s.x, s.y, s.size * (0.6 + 0.4 * Math.max(0, 1 - s.life / s.maxLife)), s.color, Math.max(0, 1 - s.life / s.maxLife));
   for (const h of state.hearts) drawHeart(ctx, h.x, h.y, h.size, h.color || '#ff6f8c', Math.max(0, 1 - h.life / h.maxLife));
   for (const pt of state.popTexts) {
@@ -1871,20 +2219,34 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.restore();
   }
 
-  // 4 把 3D 粘土工具跟手绘制！（带高热连击光环）
+  // 4 把 3D 粘土工具跟手绘制！（含 FEVER 黄金蓄力环与 1.48x 超级海绵大爆发！）
   if (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb') {
     if (state.pointerDown) {
       if (state.phase === 'scrub') {
-        if (state.comboHeat > 0.55) {
+        if (state.feverTimer > 0) {
           ctx.save();
-          const hg = ctx.createRadialGradient(state.pointerX, state.pointerY, 10, state.pointerX, state.pointerY, 72);
-          hg.addColorStop(0, 'rgba(255, 244, 184, 0.48)');
+          const pulse = 1 + Math.sin(state.time * 18) * 0.08;
+          const hg = ctx.createRadialGradient(state.pointerX, state.pointerY, 14, state.pointerX, state.pointerY, 108 * pulse);
+          hg.addColorStop(0, 'rgba(255, 244, 150, 0.72)');
+          hg.addColorStop(0.55, 'rgba(255, 168, 214, 0.36)');
           hg.addColorStop(1, 'rgba(255, 244, 184, 0)');
           ctx.fillStyle = hg;
-          ctx.beginPath(); ctx.arc(state.pointerX, state.pointerY, 72, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(state.pointerX, state.pointerY, 108 * pulse, 0, Math.PI * 2); ctx.fill();
           ctx.restore();
+          draw3DSponge(ctx, state.pointerX + 20, state.pointerY - 14, state.toolTilt, 1.44);
+        } else {
+          if (state.feverMeter > 0.14) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 248, 224, 0.65)';
+            ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.arc(state.pointerX, state.pointerY, 64, 0, Math.PI * 2); ctx.stroke();
+            ctx.strokeStyle = state.feverMeter > 0.75 ? '#ff7b29' : '#ffd23f';
+            ctx.lineWidth = 6; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.arc(state.pointerX, state.pointerY, 64, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * state.feverMeter); ctx.stroke();
+            ctx.restore();
+          }
+          draw3DSponge(ctx, state.pointerX + 20, state.pointerY - 14, state.toolTilt, 1.0);
         }
-        draw3DSponge(ctx, state.pointerX + 20, state.pointerY - 14, state.toolTilt, 1.0);
       } else if (state.phase === 'rinse') draw3DShower(ctx, state.pointerX + 58, state.pointerY - 56, state.toolTilt, true);
       else if (state.phase === 'dry') draw3DDryer(ctx, state.pointerX + 82, state.pointerY - 10, state.toolTilt, true);
       else if (state.phase === 'comb') draw3DComb(ctx, state.pointerX + 26, state.pointerY - 16, state.toolTilt, true);
@@ -1937,21 +2299,55 @@ export function drawBathroomStage(ctx, app, options = {}) {
   }
 
   if (isCelebrate) {
-    const bubbleText = state.petBubbleTimer > 0 && state.petBubbleText ? state.petBubbleText : '点我摸摸头，戴上配饰拍美照！';
+    const bubbleText = state.petBubbleTimer > 0 && state.petBubbleText ? state.petBubbleText : '点我摸头、喂小骨头、拍立得大片！';
     const by = ry - 12;
     ctx.save();
-    drawRoundedPill(ctx, DESIGN_W * 0.5, by, 408, 48, 'rgba(255, 251, 240, 0.96)', '#c27b3c', 2.5, true);
-    app.drawFittedText(ctx, bubbleText, DESIGN_W * 0.5, by, 372, 30, { weight: '700', color: '#7a3f15', maxSize: 20, minSize: 14 });
+    drawRoundedPill(ctx, DESIGN_W * 0.5, by, 424, 48, 'rgba(255, 251, 240, 0.96)', '#c27b3c', 2.5, true);
+    app.drawFittedText(ctx, bubbleText, DESIGN_W * 0.5, by, 388, 30, { weight: '700', color: '#7a3f15', maxSize: 20, minSize: 14 });
     ctx.restore();
   }
 
-  // 咔嚓拍照闪光灯定格特效
   if (state.cameraFlash > 0.01) {
     ctx.save();
     ctx.fillStyle = `rgba(255, 253, 246, ${Math.min(0.85, state.cameraFlash * 0.85)})`;
     ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
     ctx.restore();
   }
+}
+
+function drawWindowSunbeams(ctx) {
+  const sway = Math.sin(state.time * 0.65) * 18;
+  ctx.save();
+  for (const [y0, w0, a] of [[240, 170, 0.09], [490, 210, 0.07]]) {
+    const g = ctx.createLinearGradient(DESIGN_W, y0, 120, y0 + 520);
+    g.addColorStop(0, `rgba(255, 250, 224, ${a})`);
+    g.addColorStop(0.65, `rgba(255, 246, 210, ${a * 0.45})`);
+    g.addColorStop(1, 'rgba(255, 246, 210, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(DESIGN_W, y0 + sway);
+    ctx.lineTo(DESIGN_W, y0 + w0 + sway);
+    ctx.lineTo(100, y0 + w0 + 490 + sway);
+    ctx.lineTo(100, y0 + 420 + sway);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBiscuitBone(ctx, x, y, rot, sc = 1) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(rot); ctx.scale(sc, sc);
+  ctx.shadowColor = 'rgba(104, 54, 18, 0.28)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+  ctx.fillStyle = '#f2b866'; ctx.strokeStyle = '#9a5a24'; ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.roundRect(-20, -7, 40, 14, 6); ctx.fill();
+  for (const [cx, cy] of [[-20, -7], [-20, 7], [20, -7], [20, 7]]) {
+    ctx.beginPath(); ctx.arc(cx, cy, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = '#f8cc82';
+  ctx.beginPath(); ctx.roundRect(-20, -6, 40, 12, 5); ctx.fill();
+  ctx.restore();
 }
 
 function drawMudWispLines(ctx, cx, topY, alpha) {
@@ -2100,7 +2496,6 @@ export function drawPuppyAccessory(ctx, rx, ry, size, cfg, accId) {
     const fx = rx + (cfg.headTop.x - 0.14) * size, fy = ry + (cfg.headTop.y + 0.04) * size, sc = size / 420;
     ctx.translate(fx, fy); ctx.scale(sc, sc);
     ctx.shadowColor = 'rgba(120, 42, 54, 0.25)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
-    // 小绿叶
     ctx.fillStyle = '#5bb85d';
     ctx.beginPath(); ctx.ellipse(-18, 12, 12, 6, -0.5, 0, Math.PI * 2); ctx.fill();
     for (let i = 0; i < 5; i++) {
@@ -2139,7 +2534,6 @@ export function drawPuppyAccessory(ctx, rx, ry, size, cfg, accId) {
     ctx.shadowColor = 'transparent';
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
     for (const [px, py] of [[-36, -24], [0, -34], [36, -22], [-18, -12], [20, -10]]) { ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill(); }
-    // 蓬松蕾丝花边
     ctx.fillStyle = '#fff5f8';
     for (let i = -5; i <= 5; i++) {
       ctx.beginPath(); ctx.arc(i * 12.5, 9 + Math.cos(i * 0.28) * 5, 7.5, 0, Math.PI * 2); ctx.fill();
@@ -2151,12 +2545,70 @@ export function drawPuppyAccessory(ctx, rx, ry, size, cfg, accId) {
     const bg = ctx.createLinearGradient(-34, -18, 34, 18);
     bg.addColorStop(0, '#ff647f'); bg.addColorStop(1, '#d63352');
     ctx.fillStyle = bg; ctx.strokeStyle = '#8c1d34'; ctx.lineWidth = 3;
-    // 左翼 & 右翼
     ctx.beginPath(); ctx.moveTo(-4, 0); ctx.quadraticCurveTo(-36, -24, -36, 0); ctx.quadraticCurveTo(-36, 24, -4, 0); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(4, 0); ctx.quadraticCurveTo(36, -24, 36, 0); ctx.quadraticCurveTo(36, 24, 4, 0); ctx.fill(); ctx.stroke();
-    // 中间金扣
     ctx.fillStyle = '#ffd859';
     ctx.beginPath(); ctx.roundRect(-10, -10, 20, 20, 7); ctx.fill(); ctx.stroke();
+  } else if (accId === 'berry') {
+    // SR 草莓发卡
+    const fx = rx + (cfg.headTop.x + 0.14) * size, fy = ry + (cfg.headTop.y + 0.03) * size, sc = size / 420;
+    ctx.translate(fx, fy); ctx.rotate(0.28); ctx.scale(sc, sc);
+    ctx.shadowColor = 'rgba(130, 24, 44, 0.26)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    const sg = ctx.createRadialGradient(-6, -6, 3, 0, 2, 24);
+    sg.addColorStop(0, '#ff7a92'); sg.addColorStop(0.65, '#e83354'); sg.addColorStop(1, '#b51835');
+    ctx.fillStyle = sg; ctx.strokeStyle = '#8c152b'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(0, 22); ctx.bezierCurveTo(-22, 10, -22, -16, 0, -14); ctx.bezierCurveTo(22, -16, 22, 10, 0, 22); ctx.fill(); ctx.stroke();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#ffe994';
+    for (const [sx, sy] of [[-7, -3], [6, -2], [-4, 7], [5, 8], [0, 2]]) { ctx.beginPath(); ctx.ellipse(sx, sy, 1.8, 2.8, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#4fb854';
+    ctx.beginPath(); ctx.ellipse(-7, -14, 9, 4.5, -0.35, 0, Math.PI * 2); ctx.ellipse(7, -14, 9, 4.5, 0.35, 0, Math.PI * 2); ctx.fill();
+  } else if (accId === 'halo') {
+    // SR 悬浮天使光环
+    const cx = rx + cfg.headTop.x * size, cy = ry + (cfg.headTop.y - 0.08) * size + Math.sin(state.time * 4) * 4, sc = size / 420;
+    ctx.translate(cx, cy); ctx.scale(sc, sc);
+    ctx.shadowColor = 'rgba(255, 224, 96, 0.85)'; ctx.shadowBlur = 18;
+    ctx.strokeStyle = '#fff5b8'; ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.ellipse(0, 0, 56, 16, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 4.5;
+    ctx.beginPath(); ctx.ellipse(0, 0, 56, 16, 0, 0, Math.PI * 2); ctx.stroke();
+    drawFourPointStar(ctx, -48, -10, 9, '#ffffff', 0.95);
+    drawFourPointStar(ctx, 50, 4, 8, '#fff7c2', 0.95);
+  } else if (accId === 'crown') {
+    // SSR 金色宝石小皇冠
+    const cx = rx + cfg.headTop.x * size, cy = ry + (cfg.headTop.y - 0.02) * size, sc = size / 420;
+    ctx.translate(cx, cy); ctx.scale(sc, sc);
+    ctx.shadowColor = 'rgba(146, 86, 12, 0.32)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 5;
+    const cg = ctx.createLinearGradient(0, -44, 0, 14);
+    cg.addColorStop(0, '#fff5a6'); cg.addColorStop(0.5, '#ffd03b'); cg.addColorStop(1, '#d98b16');
+    ctx.fillStyle = cg; ctx.strokeStyle = '#9c5a0c'; ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-42, 10); ctx.lineTo(-48, -28); ctx.lineTo(-20, -10); ctx.lineTo(0, -38);
+    ctx.lineTo(20, -10); ctx.lineTo(48, -28); ctx.lineTo(42, 10); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.shadowColor = 'transparent';
+    // 皇冠顶珠 + 中心红宝石
+    for (const [bx, by] of [[-48, -30], [0, -41], [48, -30]]) {
+      ctx.fillStyle = '#fff3a0'; ctx.beginPath(); ctx.arc(bx, by, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = '#ff4d6d'; ctx.beginPath(); ctx.arc(0, -4, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4ad295'; ctx.beginPath(); ctx.arc(-22, 0, 5, 0, Math.PI * 2); ctx.arc(22, 0, 5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function drawPawCoinIcon(ctx, cx, cy, r = 13) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+  g.addColorStop(0, '#fff5a8'); g.addColorStop(0.55, '#ffd03b'); g.addColorStop(1, '#d98916');
+  ctx.fillStyle = g; ctx.strokeStyle = '#9c5a0c'; ctx.lineWidth = Math.max(1.5, r * 0.16);
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // 中心小肉垫
+  ctx.fillStyle = '#9c5a0c';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.18, r * 0.32, r * 0.24, 0, 0, Math.PI * 2); ctx.fill();
+  for (const [ox, oy] of [[-0.32, -0.18], [0, -0.32], [0.32, -0.18]]) {
+    ctx.beginPath(); ctx.arc(ox * r, oy * r, r * 0.14, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
@@ -2276,12 +2728,15 @@ export function drawChunkyTitle(ctx, font, text, cx, cy, size = 76) {
 
 export function getArchiveSnapshot() {
   return {
-    v: 4,
+    v: 5,
     washedCount: state.washedCount,
     unlockedIds: state.unlockedIds.slice(),
     puppyIndex: state.puppyIndex,
     bestSec: state.bestSec,
     scentId: state.scentId,
+    coins: state.coins,
+    xp: state.xp,
+    ownedAccessories: state.ownedAccessories.slice(),
   };
 }
 
@@ -2293,4 +2748,9 @@ export function mergeArchiveRestore(saved) {
     if (state.bestSec <= 0 || saved.bestSec < state.bestSec) state.bestSec = saved.bestSec;
   }
   if (typeof saved.scentId === 'string' && SCENTS.some((s) => s.id === saved.scentId)) state.scentId = saved.scentId;
+  if (typeof saved.coins === 'number' && saved.coins > state.coins) state.coins = saved.coins;
+  if (typeof saved.xp === 'number' && saved.xp > state.xp) state.xp = saved.xp;
+  if (Array.isArray(saved.ownedAccessories)) {
+    state.ownedAccessories = Array.from(new Set([...state.ownedAccessories, ...saved.ownedAccessories]));
+  }
 }

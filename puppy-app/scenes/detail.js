@@ -1,21 +1,32 @@
-// 详情全屏场景 V6：可视化4狗SPA图鉴选狗弹窗 + 咔嚓拍美照闪光灯 + 5款3D质感配饰 + 4把3D工具 + 3款香氛 + 极速挑战
+// 详情全屏场景 V7 上头成瘾循环版：
+// 1. 顶部金爪币银行 + 店长段位成长条 + 可视化 4 狗 SPA 客人图鉴弹窗
+// 2. 甩水狂点互动 + 通关左右对称「喂骨头」&「拍立得大片」快门按钮
+// 3. 8 款可收集配饰 + 80币「开配饰盲盒」扭蛋开箱弹窗 + 下一位排队客人悬赏预告
 import { DESIGN_W, DESIGN_H } from '../safe-layout.js';
 import {
   PUPPIES,
   SCENTS,
   ACCESSORIES,
+  GACHA_COST,
   assets,
   state,
   isSSRUnlocked,
   getCurrentPuppy,
   getCurrentScent,
   getBeforeSnapCanvas,
+  getShopRankInfo,
+  getNextCustomerInfo,
   interactAtDesignPoint,
   enterRinseStage,
   setScent,
   petCleanPuppy,
   tapRubberDuck,
+  tapShakeBoost,
   takeCelebratePhoto,
+  closePolaroid,
+  feedPuppyTreat,
+  openGachaCapsule,
+  closeGachaReveal,
   setAccessory,
   selectPuppy,
   nextPuppy,
@@ -23,6 +34,7 @@ import {
   toggleMute,
   drawBathroomStage,
   drawPuppyAccessory,
+  drawPawCoinIcon,
   drawRoundedPill,
   drawGlossyButton,
   drawSpeakerIcon,
@@ -40,7 +52,9 @@ export function createScene() {
   let switchBtn = null;
   let nextBtn = null;
   let replayBtn = null;
+  let treatBtn = null;
   let photoBtn = null;
+  let gachaBtn = null;
   let toolSlots = [];
   let scentBtns = [];
   let accBtns = [];
@@ -58,12 +72,16 @@ export function createScene() {
     bottomDockY = Math.min(1345, box.bottom - 52);
 
     muteBtn = { x: Math.min(box.right - 64, DESIGN_W - 88), y: topBarY - 30, w: 60, h: 60 };
-    switchBtn = { x: Math.min(box.right - 196, DESIGN_W - 220), y: topBarY + 48, w: 194, h: 46 };
-    nextBtn = { x: DESIGN_W * 0.5 - 12, y: bottomDockY - 38, w: 266, h: 80 };
-    replayBtn = { x: DESIGN_W * 0.5 - 252, y: bottomDockY - 38, w: 218, h: 80 };
+    switchBtn = { x: 484, y: topBarY + 48, w: 210, h: 46 };
 
-    // 通关舞台右侧「咔嚓拍照」圆形快门按钮
-    photoBtn = { x: DESIGN_W - 124, y: 696, w: 82, h: 82 };
+    // 通关舞台左右对称交互圆钮：左「喂骨头」· 右「拍美照」
+    treatBtn = { x: 42, y: 646, w: 82, h: 82 };
+    photoBtn = { x: DESIGN_W - 124, y: 646, w: 82, h: 82 };
+
+    // 通关底部双大按钮：左「再洗一遍」· 右「接下一单 · 赚悬赏币」
+    const btnY = bottomDockY - 40;
+    replayBtn = { x: 48, y: btnY, w: 204, h: 80 };
+    nextBtn = { x: 268, y: btnY, w: 404, h: 80 };
 
     // 底部 4 把 3D 宠物 SPA 工具卡片
     const slotW = 152, slotH = 92, gap = 12;
@@ -84,14 +102,21 @@ export function createScene() {
       id: s.id, name: s.name, dot: s.dot, x: sx0 + idx * (sw + sg), y: sy, w: sw, h: sh,
     }));
 
-    // 通关 5 款配饰胶囊按钮（均分排齐在 636px 对比卡内）
-    const cardH = 402;
-    const cardY = bottomDockY - cardH - 54;
-    const accY = cardY + cardH - 92;
-    const aw = 110, ah = 44, ag = 10;
-    const ax0 = (DESIGN_W - (aw * ACCESSORIES.length + ag * (ACCESSORIES.length - 1))) * 0.5;
+    // 通关卡片内 8 款配饰（2 行 × 4 列）+ 盲盒扭蛋按钮
+    const cardH = 486;
+    const cardY = btnY - cardH - 18;
+    gachaBtn = { x: DESIGN_W * 0.5 + 32, y: cardY + 236, w: 256, h: 36 };
+    const aw = 140, ah = 38, agx = 10, agy = 8;
+    const ax0 = (DESIGN_W - (aw * 4 + agx * 3)) * 0.5;
+    const accY0 = cardY + 282;
     accBtns = ACCESSORIES.map((a, idx) => ({
-      id: a.id, label: a.label, x: ax0 + idx * (aw + ag), y: accY, w: aw, h: ah,
+      id: a.id,
+      label: a.label,
+      rarity: a.rarity,
+      x: ax0 + (idx % 4) * (aw + agx),
+      y: accY0 + Math.floor(idx / 4) * (ah + agy),
+      w: aw,
+      h: ah,
     }));
 
     // 可视化 4 狗 SPA 图鉴选狗弹窗布局
@@ -121,6 +146,18 @@ export function createScene() {
     onPointer(type, p) {
       if (!app) return;
       if (type === 'pointerdown') {
+        if (state.gachaReveal) {
+          closeGachaReveal();
+          app.vibrate();
+          app.invalidate();
+          return;
+        }
+        if (state.showPolaroid) {
+          closePolaroid();
+          app.vibrate();
+          app.invalidate();
+          return;
+        }
         if (showDexModal) {
           if (hitRect(p, dexCloseBtn) || !hitRect(p, dexModalRect)) {
             showDexModal = false;
@@ -148,12 +185,40 @@ export function createScene() {
         }
 
         if (hitRect(p, muteBtn)) { toggleMute(); app.vibrate(); app.invalidate(); return; }
+        if (state.phase === 'shaking') {
+          if (tapShakeBoost(p.x, p.y, app)) app.invalidate();
+          return;
+        }
         if (state.phase === 'celebrate') {
+          if (hitRect(p, treatBtn)) { feedPuppyTreat(app); app.invalidate(); return; }
           if (hitRect(p, photoBtn)) { takeCelebratePhoto(app); app.invalidate(); return; }
+          if (hitRect(p, gachaBtn)) {
+            if (state.coins >= GACHA_COST) {
+              openGachaCapsule(app);
+            } else {
+              state.petBubbleText = `还差 ${GACHA_COST - state.coins} 币就能开盲盒啦！`;
+              state.petBubbleTimer = 2.2;
+              app.vibrate();
+            }
+            app.invalidate();
+            return;
+          }
           if (hitRect(p, nextBtn)) { app.vibrate(); nextPuppy(); app.invalidate(); return; }
           if (hitRect(p, replayBtn)) { app.vibrate(); selectPuppy(state.puppyIndex, true); app.invalidate(); return; }
           for (const ab of accBtns) {
-            if (hitRect(p, ab)) { setAccessory(ab.id); app.vibrate(); app.invalidate(); return; }
+            if (hitRect(p, ab)) {
+              if (state.ownedAccessories.includes(ab.id)) {
+                setAccessory(ab.id);
+              } else if (state.coins >= GACHA_COST) {
+                openGachaCapsule(app);
+              } else {
+                state.petBubbleText = `「${ab.label}」在盲盒里！攒够80币免费抽`;
+                state.petBubbleTimer = 2.2;
+              }
+              app.vibrate();
+              app.invalidate();
+              return;
+            }
           }
           if (petCleanPuppy(p.x, p.y, app)) app.invalidate();
           return;
@@ -180,7 +245,7 @@ export function createScene() {
           app.invalidate();
         }
       } else if (type === 'pointermove') {
-        if (!showDexModal && (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb') && state.pointerDown) {
+        if (!showDexModal && !state.showPolaroid && !state.gachaReveal && (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb') && state.pointerDown) {
           interactAtDesignPoint(p.x, p.y, false, app, true);
           app.invalidate();
         }
@@ -195,7 +260,7 @@ export function createScene() {
 
       const isCelebrate = state.phase === 'celebrate';
       drawBathroomStage(ctx, app, {
-        showGuideSponge: !showDexModal && (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb'),
+        showGuideSponge: !showDexModal && !state.showPolaroid && !state.gachaReveal && (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb'),
         isCelebrate,
       });
 
@@ -205,17 +270,29 @@ export function createScene() {
         if (state.phase === 'scrub') drawScentBar(ctx, app, scentBtns);
         drawToolDock(ctx, app, toolSlots, bottomDockY);
       } else if (state.phase === 'shaking') {
-        drawRoundedPill(ctx, DESIGN_W * 0.5, bottomDockY, 360, 62, 'rgba(255, 250, 236, 0.96)', '#7c451d', 3, true);
-        app.drawFittedText(ctx, '哗啦啦！甩干水珠中...', DESIGN_W * 0.5, bottomDockY, 320, 36, {
-          weight: '700', color: '#6c3812', maxSize: 25, minSize: 16,
+        const pulse = 1 + Math.sin(state.time * 10) * 0.03;
+        ctx.save();
+        ctx.translate(DESIGN_W * 0.5, bottomDockY);
+        ctx.scale(pulse, pulse);
+        drawRoundedPill(ctx, 0, 0, 440, 66, '#fff2c2', '#c96f1e', 3.5, true);
+        app.drawFittedText(ctx, '快狂点小狗！爆彩虹水珠 +15币！', 0, 0, 400, 36, {
+          weight: '900', color: '#7a3b0e', maxSize: 23, minSize: 15,
         });
+        ctx.restore();
       } else if (isCelebrate) {
+        drawTreatCircleBtn(ctx, app, treatBtn);
         drawPhotoShutterBtn(ctx, app, photoBtn);
-        drawCelebrateCard(ctx, app, bottomDockY, accBtns, replayBtn, nextBtn);
+        drawCelebrateCard(ctx, app, bottomDockY, accBtns, gachaBtn, replayBtn, nextBtn);
       }
 
       if (showDexModal) {
         drawPuppyDexModal(ctx, app, dexModalRect, dexCloseBtn, dexCards);
+      }
+      if (state.showPolaroid) {
+        drawPolaroidOverlay(ctx, app);
+      }
+      if (state.gachaReveal) {
+        drawGachaRevealModal(ctx, app);
       }
     },
   };
@@ -241,7 +318,8 @@ function drawTopHud(ctx, app, topY, muteBtn, switchBtn, isCelebrate) {
   const fillW = Math.max(pct > 0 ? 30 : 0, ((barW - 8) * pct) / 100);
   if (fillW > 0) {
     const g = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    if (state.phase === 'rinse' || state.phase === 'shaking') { g.addColorStop(0, '#62c8f5'); g.addColorStop(1, '#2b95d6'); }
+    if (state.feverTimer > 0) { g.addColorStop(0, '#ffe169'); g.addColorStop(1, '#ff7b29'); }
+    else if (state.phase === 'rinse' || state.phase === 'shaking') { g.addColorStop(0, '#62c8f5'); g.addColorStop(1, '#2b95d6'); }
     else if (state.phase === 'dry') { g.addColorStop(0, '#ffb469'); g.addColorStop(1, '#e87846'); }
     else if (state.phase === 'comb') { g.addColorStop(0, '#f5c26b'); g.addColorStop(1, '#c97e2c'); }
     else { g.addColorStop(0, '#5ad2a6'); g.addColorStop(1, '#2ea279'); }
@@ -250,9 +328,10 @@ function drawTopHud(ctx, app, topY, muteBtn, switchBtn, isCelebrate) {
   }
 
   let barLabel = 'SPA 完成 100%';
-  if (state.phase === 'scrub') barLabel = `1/4 搓泥 ${pct}%`;
+  if (state.feverTimer > 0) barLabel = `超级爆发! ${pct}%`;
+  else if (state.phase === 'scrub') barLabel = `1/4 搓泥 ${pct}%`;
   else if (state.phase === 'rinse') barLabel = `2/4 冲泡 ${pct}%`;
-  else if (state.phase === 'shaking') barLabel = '甩水珠中...';
+  else if (state.phase === 'shaking') barLabel = '狂点甩水珠!';
   else if (state.phase === 'dry') barLabel = `3/4 吹干 ${pct}%`;
   else if (state.phase === 'comb') barLabel = `4/4 梳毛 ${pct}%`;
 
@@ -270,26 +349,83 @@ function drawTopHud(ctx, app, topY, muteBtn, switchBtn, isCelebrate) {
   drawSpeakerIcon(ctx, muteBtn.x + muteBtn.w * 0.5, muteBtn.y + muteBtn.h * 0.5, state.muted);
   ctx.restore();
 
+  const row2Y = topY + 71;
   if (!isCelebrate) {
+    // 第 2 行左：极速挑战计时器
     const tSec = state.elapsedSec.toFixed(1);
     const fast = state.elapsedSec <= 25;
-    const timerW = 248, timerH = 44, timerCx = 26 + timerW * 0.5, timerCy = topY + 71;
+    const timerW = 244, timerH = 44, timerCx = 26 + timerW * 0.5;
     const tBg = fast ? 'rgba(232, 250, 238, 0.95)' : 'rgba(255, 245, 224, 0.95)';
     const tBd = fast ? '#2e9e72' : '#b87a38';
     const tFg = fast ? '#1d6e4e' : '#7a4518';
-    drawRoundedPill(ctx, timerCx, timerCy, timerW, timerH, tBg, tBd, 2.5, false);
+    drawRoundedPill(ctx, timerCx, row2Y, timerW, timerH, tBg, tBd, 2.5, false);
     const tLabel = state.timerRunning
       ? (fast ? `计时 ${tSec}s · 冲25s SSS` : `计时 ${tSec}s · 温柔慢洗`)
       : (state.bestSec > 0 ? `最快 ${state.bestSec.toFixed(1)}s · 冲SSS` : '极速挑战 · 25s拿SSS');
-    app.drawFittedText(ctx, tLabel, timerCx, timerCy, timerW - 22, 26, { weight: '700', color: tFg, maxSize: 17, minSize: 12 });
+    app.drawFittedText(ctx, tLabel, timerCx, row2Y, timerW - 22, 26, { weight: '700', color: tFg, maxSize: 17, minSize: 12 });
 
+    // 第 2 行中：金爪币钱包（飞币落点！）
+    const coinW = 190, coinCx = 282 + coinW * 0.5;
+    drawRoundedPill(ctx, coinCx, row2Y, coinW, 44, 'rgba(255, 247, 214, 0.96)', '#c97e24', 2.5, false);
+    drawPawCoinIcon(ctx, 282 + 24, row2Y, 13);
+    app.drawFittedText(ctx, `${state.coins} 金爪币`, coinCx + 12, row2Y, coinW - 46, 26, {
+      weight: '800', color: '#7a3f0e', maxSize: 18, minSize: 13,
+    });
+
+    // 第 2 行右：可视化图鉴选狗
     if (switchBtn) {
       const scx = switchBtn.x + switchBtn.w * 0.5, scy = switchBtn.y + switchBtn.h * 0.5;
       const label = isSSRUnlocked() ? `小狗图鉴 (${state.unlockedIds.length}/4)` : `选小狗 (${state.unlockedIds.length}/3+SSR)`;
       drawRoundedPill(ctx, scx, scy, switchBtn.w, switchBtn.h, 'rgba(255, 244, 212, 0.95)', '#9a5a24', 2.5, false);
       app.drawFittedText(ctx, label, scx, scy, switchBtn.w - 18, 26, { weight: '700', color: '#754016', maxSize: 17, minSize: 12 });
     }
+  } else {
+    // 通关页第 2 行：左「店长段位等级条」 + 右「金爪币总额」
+    const rk = getShopRankInfo();
+    const rkW = 458, rkCx = 26 + rkW * 0.5;
+    drawRoundedPill(ctx, rkCx, row2Y, rkW, 44, 'rgba(255, 249, 234, 0.96)', '#b87a38', 2.5, false);
+    const rkText = rk.nextRank
+      ? `Lv.${rk.rank.level} ${rk.rank.title} · 再洗${rk.needDogs}只升「${rk.nextRank.title}」`
+      : `Lv.${rk.rank.level} ${rk.rank.title} · 已登顶满级店长！`;
+    app.drawFittedText(ctx, rkText, rkCx, row2Y, rkW - 26, 26, { weight: '800', color: '#7a3f0e', maxSize: 16, minSize: 12 });
+
+    const coinW = 198, coinCx = 496 + coinW * 0.5;
+    drawRoundedPill(ctx, coinCx, row2Y, coinW, 44, 'rgba(255, 244, 198, 0.98)', '#c97e24', 2.8, false);
+    drawPawCoinIcon(ctx, 496 + 24, row2Y, 13);
+    app.drawFittedText(ctx, `${state.coins} 金爪币`, coinCx + 12, row2Y, coinW - 46, 26, {
+      weight: '900', color: '#7a3f0e', maxSize: 18, minSize: 13,
+    });
   }
+}
+
+function drawTreatCircleBtn(ctx, app, btn) {
+  if (!btn) return;
+  const cx = btn.x + btn.w * 0.5, cy = btn.y + btn.h * 0.5;
+  const pulse = 1 + Math.sin(state.time * 4.5 + 1.2) * 0.035;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+  ctx.fillStyle = 'rgba(104, 54, 24, 0.24)';
+  ctx.beginPath(); ctx.arc(0, 6, 38, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createLinearGradient(0, -38, 0, 38);
+  g.addColorStop(0, '#fff2de'); g.addColorStop(1, '#ffb870');
+  ctx.fillStyle = g; ctx.strokeStyle = '#9a5a24'; ctx.lineWidth = 3.2;
+  ctx.beginPath(); ctx.arc(0, 0, 38, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 小骨头图标
+  ctx.save();
+  ctx.translate(0, -6); ctx.rotate(-0.28);
+  ctx.fillStyle = '#fff9eb'; ctx.strokeStyle = '#7a3f12'; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.roundRect(-14, -5, 28, 10, 4); ctx.fill();
+  for (const [bx, by] of [[-14, -5], [-14, 5], [14, -5], [14, 5]]) {
+    ctx.beginPath(); ctx.arc(bx, by, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = '#fff9eb';
+  ctx.beginPath(); ctx.roundRect(-14, -4, 28, 8, 3); ctx.fill();
+  ctx.restore();
+
+  app.drawFittedText(ctx, '喂骨头', 0, 21, 58, 16, { weight: '800', color: '#733b12', maxSize: 13, minSize: 11 });
+  ctx.restore();
 }
 
 function drawPhotoShutterBtn(ctx, app, btn) {
@@ -306,7 +442,6 @@ function drawPhotoShutterBtn(ctx, app, btn) {
   ctx.fillStyle = g; ctx.strokeStyle = '#9a5a24'; ctx.lineWidth = 3.2;
   ctx.beginPath(); ctx.arc(0, 0, 38, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-  // 矢量小相机图标
   ctx.fillStyle = '#733b12';
   ctx.beginPath(); ctx.roundRect(-18, -15, 36, 23, 6); ctx.fill();
   ctx.beginPath(); ctx.roundRect(-9, -20, 18, 7, 3); ctx.fill();
@@ -318,6 +453,133 @@ function drawPhotoShutterBtn(ctx, app, btn) {
   ctx.beginPath(); ctx.arc(-1.8, -5.2, 1.8, 0, Math.PI * 2); ctx.fill();
 
   app.drawFittedText(ctx, '拍美照', 0, 21, 58, 16, { weight: '800', color: '#733b12', maxSize: 13, minSize: 11 });
+  ctx.restore();
+}
+
+function drawPolaroidOverlay(ctx, app) {
+  const puppy = getCurrentPuppy();
+  const scent = getCurrentScent();
+  const slot = assets.puppies[state.puppyIndex];
+  const p = Math.min(1, state.polaroidPop);
+  const sc = 0.72 + 0.28 * (1 - Math.pow(1 - p, 3));
+
+  ctx.save();
+  ctx.fillStyle = `rgba(48, 28, 14, ${0.62 * p})`;
+  ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+
+  ctx.translate(DESIGN_W * 0.5, DESIGN_H * 0.48);
+  ctx.rotate(-0.04);
+  ctx.scale(sc, sc);
+
+  const pw = 510, ph = 640;
+  ctx.fillStyle = 'rgba(32, 16, 6, 0.34)';
+  ctx.beginPath(); ctx.roundRect(-pw * 0.5 + 8, -ph * 0.5 + 16, pw, ph, 18); ctx.fill();
+
+  // 经典纯白厚边拍立得相纸
+  ctx.fillStyle = '#fffdf9';
+  ctx.strokeStyle = '#e6d5be'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 16); ctx.fill(); ctx.stroke();
+
+  // 顶部装饰胶带
+  ctx.fillStyle = 'rgba(255, 200, 140, 0.72)';
+  ctx.save(); ctx.rotate(0.06);
+  ctx.fillRect(-70, -ph * 0.5 - 16, 140, 34);
+  ctx.restore();
+
+  // 照片画框
+  const fx = -224, fy = -286, fs = 448;
+  const bgG = ctx.createLinearGradient(0, fy, 0, fy + fs);
+  bgG.addColorStop(0, '#fff2d8'); bgG.addColorStop(1, '#f7d5b0');
+  ctx.fillStyle = bgG;
+  ctx.beginPath(); ctx.roundRect(fx, fy, fs, fs, 10); ctx.fill();
+
+  if (slot && slot.loaded && slot.img) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(fx, fy, fs, fs, 10); ctx.clip();
+    drawFourPointStar(ctx, fx + 54, fy + 58, 16, '#ffe169', 0.9);
+    drawFourPointStar(ctx, fx + fs - 52, fy + 76, 13, '#ffffff', 0.9);
+    ctx.drawImage(slot.img, fx + 22, fy + 26, fs - 44, fs - 44);
+    if (state.accessory !== 'none') {
+      drawPuppyAccessory(ctx, fx + 22, fy + 26, fs - 44, puppy, state.accessory);
+    }
+    ctx.restore();
+  }
+
+  // 右上角印章徽章
+  drawRoundedPill(ctx, fx + fs - 78, fy + 34, 132, 38, '#ffe69a', '#b66c22', 2.5, false);
+  app.drawFittedText(ctx, `${state.gradeRank}级 · ${state.durationSec.toFixed(1)}s`, fx + fs - 78, fy + 34, 118, 22, {
+    weight: '900', color: '#73380e', maxSize: 16, minSize: 12,
+  });
+
+  // 拍立得底部手写风文案
+  app.drawFittedText(ctx, `${scent.adverb} · ${puppy.name}（${puppy.breed}）`, 0, 212, 440, 34, {
+    weight: '900', color: '#5c2e0e', maxSize: 27, minSize: 18,
+  });
+  app.drawFittedText(ctx, `${getShopRankInfo().rank.title} · 搓泥小狗 SPA 馆认证大片`, 0, 254, 440, 24, {
+    weight: '700', color: '#9c6234', maxSize: 18, minSize: 13,
+  });
+  app.drawFittedText(ctx, '截图发评论区晒狗！点任意处收起照片', 0, 294, 440, 22, {
+    weight: '700', color: '#2ea279', maxSize: 17, minSize: 13,
+  });
+  ctx.restore();
+}
+
+function drawGachaRevealModal(ctx, app) {
+  const rev = state.gachaReveal;
+  if (!rev) return;
+  const p = Math.min(1, rev.timer * 3.8);
+  const sc = 0.72 + 0.28 * (1 - Math.pow(1 - p, 3));
+  const puppy = getCurrentPuppy();
+  const slot = assets.puppies[state.puppyIndex];
+
+  ctx.save();
+  ctx.fillStyle = `rgba(42, 22, 10, ${0.68 * p})`;
+  ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+
+  ctx.translate(DESIGN_W * 0.5, DESIGN_H * 0.48);
+  ctx.scale(sc, sc);
+
+  // 背后金色旋转放射光芒
+  ctx.save();
+  ctx.rotate(state.time * 0.7);
+  ctx.fillStyle = 'rgba(255, 232, 130, 0.25)';
+  for (let i = 0; i < 12; i++) {
+    ctx.rotate((Math.PI * 2) / 12);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-22, -320); ctx.lineTo(22, -320); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+
+  const mw = 540, mh = 540;
+  ctx.fillStyle = '#fffaf0';
+  ctx.strokeStyle = '#e09124'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.roundRect(-mw * 0.5, -mh * 0.5, mw, mh, 36); ctx.fill(); ctx.stroke();
+
+  const rarityCol = rev.acc.rarity === 'SSR' ? '#e85d24' : (rev.acc.rarity === 'SR' ? '#c9488a' : '#2ea279');
+  drawRoundedPill(ctx, 0, -214, 320, 50, rarityCol, '#fffdf5', 3, true);
+  const headStr = rev.isDup ? `全图鉴满星 · 返还 +${rev.bonusCoins}币!` : `盲盒抽中 ${rev.acc.rarity} 稀有配饰！`;
+  app.drawFittedText(ctx, headStr, 0, -214, 290, 28, { weight: '900', color: '#ffffff', maxSize: 22, minSize: 15 });
+
+  // 实时试戴预览框
+  const boxS = 264;
+  ctx.fillStyle = '#fae7d0'; ctx.strokeStyle = '#e0a96d'; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.roundRect(-boxS * 0.5, -166, boxS, boxS, 28); ctx.fill(); ctx.stroke();
+  if (slot && slot.loaded && slot.img) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(-boxS * 0.5 + 3, -163, boxS - 6, boxS - 6, 25); ctx.clip();
+    ctx.drawImage(slot.img, -boxS * 0.5 + 10, -156, boxS - 20, boxS - 20);
+    drawPuppyAccessory(ctx, -boxS * 0.5 + 10, -156, boxS - 20, puppy, rev.acc.id);
+    ctx.restore();
+  }
+
+  app.drawFittedText(ctx, `「${rev.acc.rarity} · ${rev.acc.label}」`, 0, 134, 460, 36, {
+    weight: '900', color: '#73380e', maxSize: 30, minSize: 20,
+  });
+  app.drawFittedText(ctx, `已自动给${puppy.name}戴上！已收集 ${state.ownedAccessories.length - 1}/7 款配饰`, 0, 178, 460, 26, {
+    weight: '700', color: '#9c5c26', maxSize: 18, minSize: 13,
+  });
+
+  drawRoundedPill(ctx, 0, 226, 280, 52, '#2ea279', '#fffdf7', 3, true);
+  app.drawFittedText(ctx, '太赞啦！点此收下', 0, 226, 240, 28, { weight: '800', color: '#ffffff', maxSize: 22, minSize: 15 });
   ctx.restore();
 }
 
@@ -341,7 +603,6 @@ function drawPuppyDexModal(ctx, app, modal, closeBtn, cards) {
     weight: '700', color: '#945728', maxSize: 17, minSize: 13,
   });
 
-  // 右上角关闭按钮
   const clx = closeBtn.x + closeBtn.w * 0.5, cly = closeBtn.y + closeBtn.h * 0.5;
   ctx.fillStyle = '#fae5c8'; ctx.strokeStyle = '#a8642c'; ctx.lineWidth = 2.8;
   ctx.beginPath(); ctx.arc(clx, cly, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -362,7 +623,6 @@ function drawPuppyDexModal(ctx, app, modal, closeBtn, cards) {
     ctx.lineWidth = active ? 4 : 2.5;
     ctx.beginPath(); ctx.roundRect(card.x, card.y, card.w, card.h, 24); ctx.fill(); ctx.stroke();
 
-    // 头像框
     const avSize = 114, avX = card.x + (card.w - avSize) * 0.5, avY = card.y + 16;
     ctx.fillStyle = locked ? '#e4d6c7' : '#fae8d4';
     ctx.beginPath(); ctx.roundRect(avX, avY, avSize, avSize, 20); ctx.fill();
@@ -408,7 +668,7 @@ function drawPuppyDexModal(ctx, app, modal, closeBtn, cards) {
     ctx.restore();
   }
 
-  app.drawFittedText(ctx, '提示：洗净 2 只普通小狗自动解锁 SSR 皇冠星宝', DESIGN_W * 0.5, modal.y + modal.h - 26, modal.w - 40, 22, {
+  app.drawFittedText(ctx, '提示：洗净 2 只普通小狗自动解锁 SSR 皇冠星宝（双倍赏金！）', DESIGN_W * 0.5, modal.y + modal.h - 26, modal.w - 40, 22, {
     weight: '700', color: '#9a6232', maxSize: 15, minSize: 12,
   });
   ctx.restore();
@@ -433,19 +693,22 @@ function drawScentBar(ctx, app, scentBtns) {
 
 function drawToolDock(ctx, app, slots, bottomY) {
   const puppy = getCurrentPuppy();
-  let tip = puppy.clumpKind === 'burr' ? '选香氛搓泥，搓掉小苍耳！还能戳小黄鸭' : '选香氛搓泥，搓爆泥团！还能戳浴缸小黄鸭';
-  if (state.phase === 'scrub' && state.stepPercent >= 74) tip = '快搓完啦！跟着黄圈搓，或点「花洒」';
+  let tip = puppy.clumpKind === 'burr' ? '搓亮泥里金光挖宝！连搓蓄满触发超级爆发' : '搓亮泥里金光挖宝！连搓蓄满触发超级爆发';
+  if (state.feverTimer > 0) tip = '超级泡泡大爆发！黄金大海绵 1.6x 横扫全场！';
+  else if (state.phase === 'scrub' && state.stepPercent >= 74) tip = '快搓完啦！跟着黄圈搓，或点「花洒」';
   else if (state.phase === 'rinse') tip = state.hintSpot ? '把黄光圈里最后一点泡泡冲干净！' : `拖动花洒，把${getCurrentScent().shortName}珍珠泡全冲掉`;
   else if (state.phase === 'dry') tip = state.hintSpot ? '吹干黄光圈里的最后几颗小水珠！' : '左右拖动吹风机，吹出热气蓬松毛';
   else if (state.phase === 'comb') tip = '用 3D 气垫梳顺着炸毛一梳到底！';
 
   const tipY = bottomY - 76;
+  const tipBg = state.feverTimer > 0 ? '#ffe896' : 'rgba(255, 250, 236, 0.94)';
+  const tipBd = state.feverTimer > 0 ? '#e07a18' : '#b47842';
   if (state.phase !== 'scrub') {
-    drawRoundedPill(ctx, DESIGN_W * 0.5, tipY, 512, 42, 'rgba(255, 250, 236, 0.94)', '#b47842', 2.2, false);
-    app.drawFittedText(ctx, tip, DESIGN_W * 0.5, tipY, 478, 24, { weight: '700', color: '#723e16', maxSize: 18, minSize: 13 });
+    drawRoundedPill(ctx, DESIGN_W * 0.5, tipY, 520, 42, tipBg, tipBd, 2.2, false);
+    app.drawFittedText(ctx, tip, DESIGN_W * 0.5, tipY, 486, 24, { weight: '700', color: '#723e16', maxSize: 18, minSize: 13 });
   } else {
-    drawRoundedPill(ctx, DESIGN_W * 0.5, tipY + 4, 504, 38, 'rgba(255, 250, 236, 0.92)', '#b47842', 2, false);
-    app.drawFittedText(ctx, tip, DESIGN_W * 0.5, tipY + 4, 470, 22, { weight: '700', color: '#723e16', maxSize: 17, minSize: 12 });
+    drawRoundedPill(ctx, DESIGN_W * 0.5, tipY + 4, 520, 38, tipBg, tipBd, 2.2, false);
+    app.drawFittedText(ctx, tip, DESIGN_W * 0.5, tipY + 4, 486, 22, { weight: '700', color: '#723e16', maxSize: 17, minSize: 12 });
   }
 
   const stepOrder = { scrub: 0, rinse: 1, dry: 2, comb: 3 };
@@ -494,12 +757,14 @@ function drawToolDock(ctx, app, slots, bottomY) {
   });
 }
 
-function drawCelebrateCard(ctx, app, bottomY, accBtns, replayBtn, nextBtn) {
+function drawCelebrateCard(ctx, app, bottomY, accBtns, gachaBtn, replayBtn, nextBtn) {
   const puppy = getCurrentPuppy();
   const scent = getCurrentScent();
-  const cardW = 636, cardH = 402;
+  const nextCust = getNextCustomerInfo();
+  const btnY = bottomY - 40;
+  const cardW = 636, cardH = 486;
   const cardX = (DESIGN_W - cardW) * 0.5;
-  const cardY = bottomY - cardH - 54;
+  const cardY = btnY - cardH - 18;
 
   ctx.save();
   ctx.fillStyle = 'rgba(104, 54, 24, 0.24)';
@@ -509,87 +774,125 @@ function drawCelebrateCard(ctx, app, bottomY, accBtns, replayBtn, nextBtn) {
   ctx.strokeStyle = '#b47238'; ctx.lineWidth = 4;
   ctx.beginPath(); ctx.roundRect(cardX, cardY, cardW, cardH, 32); ctx.fill(); ctx.stroke();
 
-  const starY = cardY + 26;
+  // 顶部星级 + 段位 + 本局赚币
+  const starY = cardY + 24;
   for (let i = 0; i < 3; i++) {
-    const sx = DESIGN_W * 0.5 + (i - 1) * 42;
+    const sx = DESIGN_W * 0.5 + (i - 1) * 40;
     const lit = i < state.gradeStars;
-    drawFivePointStar(ctx, sx, starY, i === 1 ? 18 : 15, lit ? '#ffd23f' : '#e6dcc8', lit ? '#b86d14' : '#bfa98a');
+    drawFivePointStar(ctx, sx, starY, i === 1 ? 17 : 14, lit ? '#ffd23f' : '#e6dcc8', lit ? '#b86d14' : '#bfa98a');
   }
 
-  drawRoundedPill(ctx, DESIGN_W * 0.5, cardY + 66, 404, 42, '#ffe69a', '#b66c22', 2.5, false);
-  app.drawFittedText(ctx, `${state.gradeRank}级 · ${state.gradeTitle}`, DESIGN_W * 0.5, cardY + 66, 360, 28, {
-    weight: '900', color: '#7a3b0e', maxSize: 22, minSize: 15,
+  drawRoundedPill(ctx, DESIGN_W * 0.5, cardY + 60, 412, 38, '#ffe69a', '#b66c22', 2.4, false);
+  app.drawFittedText(ctx, `${state.gradeRank}级 · ${state.gradeTitle}`, DESIGN_W * 0.5, cardY + 60, 376, 26, {
+    weight: '900', color: '#7a3b0e', maxSize: 21, minSize: 14,
   });
 
   const recStr = state.isNewRecord ? '新纪录!' : `最佳${state.bestSec.toFixed(1)}s`;
-  const eyeNote = state.eyeHitCount === 0 ? '零怼眼' : `怼眼${state.eyeHitCount}次`;
   app.drawFittedText(
     ctx,
-    `${scent.adverb}${puppy.name} · ${state.durationSec.toFixed(1)}秒(${recStr}) · ${eyeNote}`,
+    `${scent.adverb}${puppy.name} · ${state.durationSec.toFixed(1)}秒(${recStr}) · 本局 +${state.runCoins}币`,
     DESIGN_W * 0.5,
-    cardY + 104,
-    592,
-    24,
-    { weight: '700', color: '#9c5c26', maxSize: 18, minSize: 13 }
+    cardY + 94,
+    594,
+    22,
+    { weight: '700', color: '#9c5c26', maxSize: 17, minSize: 12 }
   );
 
-  const boxSize = 128;
-  const leftX = DESIGN_W * 0.5 - boxSize - 36;
-  const rightX = DESIGN_W * 0.5 + 36;
-  const imgY = cardY + 124;
+  // 洗前 -> 洗后对比照
+  const boxSize = 112;
+  const leftX = DESIGN_W * 0.5 - boxSize - 34;
+  const rightX = DESIGN_W * 0.5 + 34;
+  const imgY = cardY + 110;
   drawCompareFrame(ctx, app, leftX, imgY, boxSize, getBeforeSnapCanvas(), '洗前小泥球', '#8c5a32', null);
 
   ctx.fillStyle = '#e88b3a';
   ctx.beginPath();
-  ctx.moveTo(DESIGN_W * 0.5 - 18, imgY + boxSize * 0.5 - 10);
-  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 - 10);
-  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 - 20);
-  ctx.lineTo(DESIGN_W * 0.5 + 22, imgY + boxSize * 0.5);
-  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 + 20);
-  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 + 10);
-  ctx.lineTo(DESIGN_W * 0.5 - 18, imgY + boxSize * 0.5 + 10);
+  ctx.moveTo(DESIGN_W * 0.5 - 16, imgY + boxSize * 0.5 - 9);
+  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 - 9);
+  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 - 18);
+  ctx.lineTo(DESIGN_W * 0.5 + 20, imgY + boxSize * 0.5);
+  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 + 18);
+  ctx.lineTo(DESIGN_W * 0.5 + 2, imgY + boxSize * 0.5 + 9);
+  ctx.lineTo(DESIGN_W * 0.5 - 16, imgY + boxSize * 0.5 + 9);
   ctx.closePath(); ctx.fill();
 
   const curImg = assets.puppies[state.puppyIndex] && assets.puppies[state.puppyIndex].img;
   drawCompareFrame(ctx, app, rightX, imgY, boxSize, curImg, `${scent.shortName}香香狗`, '#2ea279', puppy);
 
-  app.drawFittedText(ctx, '给香香狗换个配饰（对比照同步更新）：', DESIGN_W * 0.5, cardY + 286, 460, 22, {
-    weight: '700', color: '#875024', maxSize: 16, minSize: 12,
+  // 配饰标题 + 高亮脉动「开配饰盲盒 (80币)」扭蛋按钮！
+  app.drawFittedText(ctx, `换配饰(${state.ownedAccessories.length - 1}/7已收集)`, cardX + 150, cardY + 254, 240, 24, {
+    weight: '800', color: '#7a4518', maxSize: 17, minSize: 13,
   });
+
+  if (gachaBtn) {
+    const canPull = state.coins >= GACHA_COST;
+    const gcx = gachaBtn.x + gachaBtn.w * 0.5, gcy = gachaBtn.y + gachaBtn.h * 0.5;
+    const gPulse = canPull ? 1 + Math.sin(state.time * 6.5) * 0.04 : 1;
+    ctx.save();
+    ctx.translate(gcx, gcy); ctx.scale(gPulse, gPulse); ctx.translate(-gcx, -gcy);
+    drawRoundedPill(ctx, gcx, gcy, gachaBtn.w, gachaBtn.h, canPull ? '#ff7b3b' : '#f0e2ce', canPull ? '#fff4d4' : '#c7a47c', canPull ? 2.8 : 2, canPull);
+    const gLabel = canPull ? `开稀有盲盒 (${GACHA_COST}币)` : `差${GACHA_COST - state.coins}币开盲盒`;
+    app.drawFittedText(ctx, gLabel, gcx, gcy, gachaBtn.w - 18, 22, {
+      weight: '900', color: canPull ? '#ffffff' : '#8a6038', maxSize: 16, minSize: 12,
+    });
+    ctx.restore();
+  }
+
+  // 8 款配饰 2×4 网格（未拥有显示盲盒锁标，已拥有直接换戴！）
   for (const ab of accBtns) {
+    const owned = state.ownedAccessories.includes(ab.id);
     const sel = state.accessory === ab.id;
     const cx = ab.x + ab.w * 0.5, cy = ab.y + ab.h * 0.5;
-    drawRoundedPill(ctx, cx, cy, ab.w, ab.h, sel ? '#e88b3a' : '#fff4db', sel ? '#7a3b0e' : '#cc945b', sel ? 3 : 2, false);
-    app.drawFittedText(ctx, ab.label, cx, cy, ab.w - 14, 26, {
-      weight: '700', color: sel ? '#fffdf8' : '#734016', maxSize: 17, minSize: 12,
+    let fill = '#fff4db', stroke = '#cc945b', fg = '#734016';
+    if (!owned) { fill = '#f2e8dc'; stroke = '#cab59c'; fg = '#998068'; }
+    else if (sel) { fill = '#e88b3a'; stroke = '#7a3b0e'; fg = '#fffdf8'; }
+    drawRoundedPill(ctx, cx, cy, ab.w, ab.h, fill, stroke, sel ? 3 : 2, false);
+    const txt = owned
+      ? (ab.rarity === 'SSR' ? `SSR·${ab.label}` : ab.label)
+      : `盲盒·${ab.label}`;
+    app.drawFittedText(ctx, txt, cx, cy, ab.w - 12, 22, {
+      weight: sel ? '800' : '700', color: fg, maxSize: 15, minSize: 11,
     });
   }
 
+  // 下一位脏狗客人排队悬赏预告条（直击“再来一只”冲动！）
+  const teaserY = cardY + 394;
+  drawRoundedPill(ctx, DESIGN_W * 0.5, teaserY, cardW - 44, 42, '#fff0cc', '#d98829', 2.4, false);
+  app.drawFittedText(ctx, nextCust.teaser, DESIGN_W * 0.5, teaserY, cardW - 76, 24, {
+    weight: '800', color: '#8a4410', maxSize: 16, minSize: 12,
+  });
+
+  // 底部进度提示：小狗图鉴 & SSR 解锁倒计时
   const ssrHint = isSSRUnlocked()
-    ? `小狗图鉴 ${state.unlockedIds.length}/4 · 隐藏SSR已解锁`
-    : `小狗图鉴 ${state.unlockedIds.length}/4 · 再洗${Math.max(1, 2 - state.washedCount)}只解锁隐藏SSR`;
-  app.drawFittedText(ctx, ssrHint, DESIGN_W * 0.5, cardY + cardH - 22, 580, 24, {
-    weight: '700', color: '#7d4a22', maxSize: 17, minSize: 13,
+    ? `小狗图鉴 ${state.unlockedIds.length}/4 · 隐藏SSR皇冠星宝已解锁（双倍赏金）`
+    : `小狗图鉴 ${state.unlockedIds.length}/4 · 再洗 ${Math.max(1, 2 - state.washedCount)} 只解锁隐藏SSR皇冠星宝`;
+  app.drawFittedText(ctx, ssrHint, DESIGN_W * 0.5, cardY + cardH - 28, 588, 22, {
+    weight: '700', color: '#7d4a22', maxSize: 16, minSize: 12,
   });
   ctx.restore();
 
   drawGlossyButton(ctx, app, replayBtn, '再洗一遍', '#e28b3b', '#fffaf0');
-  drawGlossyButton(ctx, app, nextBtn, '洗下一只小狗', '#2ea279', '#fffaf0');
+  const nextPulse = 1 + Math.sin(state.time * 5.2) * 0.022;
+  const ncx = nextBtn.x + nextBtn.w * 0.5, ncy = nextBtn.y + nextBtn.h * 0.5;
+  ctx.save();
+  ctx.translate(ncx, ncy); ctx.scale(nextPulse, nextPulse); ctx.translate(-ncx, -ncy);
+  drawGlossyButton(ctx, app, nextBtn, `接下一单 · 赚${nextCust.bounty}币`, '#2ea279', '#fffaf0');
+  ctx.restore();
 }
 
 function drawCompareFrame(ctx, app, x, y, size, imgSource, caption, tagColor, puppyForAcc) {
   ctx.save();
   ctx.fillStyle = '#fae7d2'; ctx.strokeStyle = '#d49d6a'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.roundRect(x, y, size, size, 20); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x, y, size, size, 18); ctx.fill(); ctx.stroke();
   if (imgSource) {
-    ctx.save(); ctx.beginPath(); ctx.roundRect(x + 3, y + 3, size - 6, size - 6, 17); ctx.clip();
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x + 3, y + 3, size - 6, size - 6, 15); ctx.clip();
     ctx.drawImage(imgSource, x + 4, y + 4, size - 8, size - 8);
     if (puppyForAcc && state.accessory !== 'none') drawPuppyAccessory(ctx, x + 4, y + 4, size - 8, puppyForAcc, state.accessory);
     ctx.restore();
   }
-  drawRoundedPill(ctx, x + size * 0.5, y + size - 13, 114, 25, tagColor, '#fffdf7', 2, false);
-  app.drawFittedText(ctx, caption, x + size * 0.5, y + size - 13, 102, 17, {
-    weight: '700', color: '#ffffff', maxSize: 14, minSize: 11,
+  drawRoundedPill(ctx, x + size * 0.5, y + size - 12, 102, 23, tagColor, '#fffdf7', 2, false);
+  app.drawFittedText(ctx, caption, x + size * 0.5, y + size - 12, 92, 16, {
+    weight: '700', color: '#ffffff', maxSize: 13, minSize: 10,
   });
   ctx.restore();
 }
