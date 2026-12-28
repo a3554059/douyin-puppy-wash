@@ -4,6 +4,7 @@ import {
   state,
   getCurrentPuppy,
   interactAtDesignPoint,
+  tapRubberDuck,
   resetPointerState,
   drawBathroomStage,
   drawChunkyTitle,
@@ -53,6 +54,10 @@ export function createScene() {
         if (hitRect(p, enterBtn)) {
           app.vibrate();
           app.enterDetail();
+          return;
+        }
+        if (tapRubberDuck(p.x, p.y, app)) {
+          app.invalidate();
           return;
         }
         if (app.isPointInteractive(p, 8)) {

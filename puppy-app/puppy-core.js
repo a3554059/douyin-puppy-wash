@@ -146,6 +146,7 @@ export const ACCESSORIES = [
   { id: 'flower', label: '小红花' },
   { id: 'shades', label: '酷墨镜' },
   { id: 'cap', label: '粉浴帽' },
+  { id: 'bowtie', label: '蝴蝶结' },
 ];
 
 const PET_LINES = [
@@ -158,7 +159,7 @@ const PET_LINES = [
 
 const EYE_LINES = ['呜呜，进眼睛啦！', '轻一点嘛，睁不开眼啦~', '哎呀！别往眼睛上怼！'];
 const TICKLE_LINES = ['哈哈哈肚皮好痒呀！', '咯咯咯别挠痒痒！'];
-const COMB_WORDS = ['顺滑+1', '好舒服~', '毛发光亮!', '软乎乎~'];
+const COMB_WORDS = ['顺滑+1', '好舒服~', '毛发光亮!', '软乎乎~', '丝滑满分!', '超蓬松!'];
 
 export const assets = {
   bg: null,
@@ -183,6 +184,7 @@ export const state = {
   hasTouched: false,
   // 香味选择
   scentId: 'sakura',
+  scentBurstTimer: 0,
   // 极速计时器（首次触碰起表，绝不判负！）
   timerRunning: false,
   elapsedSec: 0,
@@ -203,11 +205,18 @@ export const state = {
   gradeStars: 3,
   gradeTitle: '极速金牌SPA大师',
   hintSpot: null,
-  // 配饰 & 摸头
+  // 配饰 & 摸头 & 拍照
   accessory: 'none',
   petCount: 0,
   petBubbleText: '',
   petBubbleTimer: 0,
+  photoTakenCount: 0,
+  cameraFlash: 0,
+  // 活体表情 & 互动小黄鸭 & 阶段横幅
+  blissEyeTimer: 0,
+  sheenSweep: 0,
+  duck: { bounce: 0, squeaks: 0 },
+  stageBanner: { text: '', sub: '', color: '#2ea279', timer: 0, maxTimer: 1.15 },
   // 物理动画
   squish: 0,
   squishVel: 0,
@@ -234,6 +243,10 @@ export const state = {
   tufts: [], // 吹干后的 6 处可爱炸毛小呆毛（用3D梳子梳顺！）
   // 粒子
   foam: [],
+  slidingBubbles: [],
+  waterRipples: [],
+  steamPuffs: [],
+  confetti: [],
   petals: [],
   ambientBubbles: [],
   droplets: [],
@@ -250,6 +263,7 @@ export const state = {
 let mudCanvas = null, mudCtx = null;
 let foamCanvas = null, foamCtx = null;
 let wetCanvas = null, wetCtx = null;
+let sheenCanvas = null, sheenCtx = null;
 let mudTrack = null, mudTrackCtx = null;
 let foamTrack = null, foamTrackCtx = null;
 let wetTrack = null, wetTrackCtx = null;
@@ -268,6 +282,7 @@ function ensureOffscreens() {
     mudCanvas = document.createElement('canvas'); mudCanvas.width = SPRITE_SIZE; mudCanvas.height = SPRITE_SIZE; mudCtx = mudCanvas.getContext('2d');
     foamCanvas = document.createElement('canvas'); foamCanvas.width = SPRITE_SIZE; foamCanvas.height = SPRITE_SIZE; foamCtx = foamCanvas.getContext('2d');
     wetCanvas = document.createElement('canvas'); wetCanvas.width = SPRITE_SIZE; wetCanvas.height = SPRITE_SIZE; wetCtx = wetCanvas.getContext('2d');
+    sheenCanvas = document.createElement('canvas'); sheenCanvas.width = SPRITE_SIZE; sheenCanvas.height = SPRITE_SIZE; sheenCtx = sheenCanvas.getContext('2d');
 
     mudTrack = document.createElement('canvas'); mudTrack.width = TRACK_SIZE; mudTrack.height = TRACK_SIZE; mudTrackCtx = mudTrack.getContext('2d', { willReadFrequently: true });
     foamTrack = document.createElement('canvas'); foamTrack.width = TRACK_SIZE; foamTrack.height = TRACK_SIZE; foamTrackCtx = foamTrack.getContext('2d', { willReadFrequently: true });
@@ -288,11 +303,20 @@ export function setScent(scentId, app) {
   const s = SCENTS.find((x) => x.id === scentId);
   if (!s) return;
   state.scentId = s.id;
+  state.scentBurstTimer = 0.72;
   state.toastText = `已换上「${s.name}」沐浴露！`;
   state.toastTimer = 2.0;
-  playBubblePop(1.3);
+  playScentSpritz();
   const rect = state.stageRect;
-  spawnSparkleBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.45, 10, s.sparkle);
+  const cx = rect.x + rect.size * 0.5, cy = rect.y + rect.size * 0.45;
+  spawnSparkleBurst(cx, cy, 12, s.sparkle);
+  if (s.id === 'sakura') {
+    for (let i = 0; i < 6; i++) spawnPetal(cx + (Math.random() - 0.5) * 140, cy + (Math.random() - 0.5) * 80, '#ffa8c8');
+  } else if (s.id === 'peach') {
+    spawnHearts(cx, cy, 4, '#ff9e66');
+  } else {
+    spawnFoamBurst(cx, cy, 8);
+  }
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
 
@@ -300,7 +324,7 @@ export function isSSRUnlocked() {
   return state.washedCount >= 2 || state.unlockedIds.includes('spotted') || state.unlockedIds.length >= 2;
 }
 
-// ---------- Web Audio 4 种工具专属 ASMR 音效 ----------
+// ---------- Web Audio 4 种工具专属 ASMR + 小黄鸭嘎嘎 + 快门音效 ----------
 let audioCtx = null;
 let noiseBuffer = null;
 let lastToolAudioAt = 0;
@@ -351,7 +375,7 @@ function playFilteredBurst(freq, q, peak, dur, minGap) {
 }
 
 export function playScrubSound(hit) {
-  const pitchLift = Math.min(260, state.comboHeat * 180);
+  const pitchLift = Math.min(280, state.comboHeat * 200);
   playFilteredBurst((hit ? 700 : 1220) + pitchLift + Math.random() * 260, 1.6, hit ? 0.085 : 0.034, 0.095, 78);
 }
 
@@ -364,8 +388,54 @@ export function playDryerWindSound() {
 }
 
 export function playCombBrushSound() {
-  // 丝滑温柔的梳毛沙沙声
   playFilteredBurst(2400 + Math.random() * 500, 2.2, 0.048, 0.09, 85);
+}
+
+export function playScentSpritz() {
+  const ac = ensureAudio();
+  if (!ac || !noiseBuffer) return;
+  try {
+    const src = ac.createBufferSource(); src.buffer = noiseBuffer;
+    const filter = ac.createBiquadFilter(); filter.type = 'highpass'; filter.frequency.value = 2600;
+    const gain = ac.createGain(); const t = ac.currentTime;
+    gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(0.065, t + 0.02); gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    src.connect(filter); filter.connect(gain); gain.connect(ac.destination);
+    src.start(t, 0.1, 0.18);
+  } catch (_) {}
+  playBubblePop(1.35);
+}
+
+export function playDuckSqueak() {
+  const ac = ensureAudio();
+  if (!ac) return;
+  try {
+    const osc = ac.createOscillator(); const gain = ac.createGain(); const t = ac.currentTime;
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(920, t);
+    osc.frequency.exponentialRampToValueAtTime(1420, t + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(760, t + 0.14);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.095, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.155);
+    osc.connect(gain); gain.connect(ac.destination);
+    osc.start(t); osc.stop(t + 0.165);
+  } catch (_) {}
+}
+
+export function playShutterSound() {
+  const ac = ensureAudio();
+  if (!ac) return;
+  try {
+    if (noiseBuffer) {
+      const src = ac.createBufferSource(); src.buffer = noiseBuffer;
+      const filter = ac.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 3200; filter.Q.value = 1.4;
+      const gain = ac.createGain(); const t = ac.currentTime;
+      gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(0.11, t + 0.008); gain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      src.connect(filter); filter.connect(gain); gain.connect(ac.destination);
+      src.start(t, 0.2, 0.08);
+    }
+    playStepChime([880, 1174.66]);
+  } catch (_) {}
 }
 
 export function playBubblePop(pitchMul = 1) {
@@ -635,9 +705,17 @@ export function buildMudForPuppy(idx, withFeedPreviewHook = false) {
   state.toastTimer = withFeedPreviewHook ? 0 : 2.2;
   state.petBubbleText = '';
   state.petBubbleTimer = 0;
+  state.blissEyeTimer = 0;
+  state.sheenSweep = 0;
+  state.cameraFlash = 0;
+  state.stageBanner.timer = 0;
   state.fluffGlow = 0;
   state.windPush = 0;
   state.foam = [];
+  state.slidingBubbles = [];
+  state.waterRipples = [];
+  state.steamPuffs = [];
+  state.confetti = [];
   state.petals = [];
   state.droplets = [];
   state.windStreaks = [];
@@ -684,8 +762,9 @@ export function enterRinseStage(app) {
   state.overallPercent = 28;
   state.hintSpot = null;
   resetPointerState();
-  state.toastText = `泥搓净啦！拖动花洒冲走${getCurrentScent().shortName}泡`;
-  state.toastTimer = 2.4;
+  triggerStageBanner('搓泥完成！', `拿花洒冲走${getCurrentScent().shortName}泡泡`, '#2d96d6', 1.25);
+  const r = state.stageRect;
+  spawnConfettiBurst(r.x + r.size * 0.5, r.y + r.size * 0.25, 14);
   playStepChime([523.25, 659.25, 783.99]);
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
@@ -699,6 +778,7 @@ function triggerShakeToDry(app) {
   state.overallPercent = 56;
   state.hintSpot = null;
   resetPointerState();
+  triggerStageBanner('冲泡干净！', '哗啦啦甩干水珠啦', '#2b95d6', 0.95);
   playHappyYip();
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
@@ -736,13 +816,12 @@ function enterDryStage(app) {
   state.stepPercent = 0;
   state.overallPercent = 56;
   state.hintSpot = null;
-  state.toastText = '拿吹风机吹干水珠，吹出炸毛小团子！';
-  state.toastTimer = 2.4;
+  triggerStageBanner('暖风吹干！', '吹走水珠，吹出云朵蓬松毛', '#e67a42', 1.2);
   playStepChime([587.3, 740.0, 880.0]);
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
 
-// ---------- 第 4 步（全新！）：3D 焦糖木柄气垫梳·把炸毛小呆毛梳顺抛光 ----------
+// ---------- 第 4 步：3D 焦糖木柄气垫梳·把炸毛小呆毛梳顺抛光 ----------
 function enterCombStage(app) {
   wetCtx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
   state.phase = 'comb';
@@ -753,7 +832,6 @@ function enterCombStage(app) {
   state.hintSpot = null;
   resetPointerState();
 
-  // 吹干后在头顶/双颊/胸口/爪爪冒出 6 处可爱蓬松炸毛，梳顺即发光通关！
   state.tufts = [
     { u: 0.48, v: 0.23, angle: -0.2, smooth: 0, done: false },
     { u: 0.27, v: 0.44, angle: -1.1, smooth: 0, done: false },
@@ -763,8 +841,9 @@ function enterCombStage(app) {
     { u: 0.66, v: 0.76, angle: 0.7, smooth: 0, done: false },
   ];
 
-  state.toastText = '吹成炸毛啦！用气垫梳顺毛抛光';
-  state.toastTimer = 2.4;
+  triggerStageBanner('吹得超蓬松！', '用气垫梳把炸毛一梳到底', '#c97e2c', 1.25);
+  const r = state.stageRect;
+  spawnConfettiBurst(r.x + r.size * 0.5, r.y + r.size * 0.25, 14);
   playStepChime([659.25, 783.99, 987.77]);
   if (app && typeof app.vibrate === 'function') app.vibrate();
 }
@@ -782,13 +861,14 @@ function finishAllWash(app) {
   state.timerRunning = false;
   state.durationSec = Math.max(3.0, Math.round(state.elapsedSec * 10) / 10);
   state.fluffGlow = 1;
+  state.sheenSweep = 1.0;
+  state.blissEyeTimer = 1.8;
   state.windPush = 0;
   state.hintSpot = null;
   state.foam = [];
   state.windStreaks = [];
   resetPointerState();
 
-  // 刷新个人极速纪录！
   if (state.bestSec <= 0 || state.durationSec < state.bestSec) {
     state.bestSec = state.durationSec;
     state.isNewRecord = true;
@@ -820,7 +900,8 @@ function finishAllWash(app) {
 
   playStepChime([523.25, 659.25, 783.99, 1046.5]);
   const rect = state.stageRect;
-  spawnSparkleBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.35, 30, getCurrentScent().sparkle);
+  spawnSparkleBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.35, 32, getCurrentScent().sparkle);
+  spawnConfettiBurst(rect.x + rect.size * 0.5, rect.y + rect.size * 0.25, 28);
   spawnHearts(rect.x + rect.size * 0.5, rect.y + rect.size * 0.26, 8);
   if (app && app.cloud && typeof app.cloud.scheduleSave === 'function') app.cloud.scheduleSave();
 }
@@ -846,7 +927,7 @@ export function nextPuppy() {
   selectPuppy(target, true);
 }
 
-export function setAccessory(accId) { state.accessory = accId; state.squishVel = 2.0; playBubblePop(1.2); }
+export function setAccessory(accId) { state.accessory = accId; state.squishVel = 2.0; state.sheenSweep = 1.0; playBubblePop(1.2); }
 
 export function resetPointerState() {
   state.pointerDown = false;
@@ -923,12 +1004,49 @@ export function petCleanPuppy(px, py, app) {
   const r = state.stageRect;
   if (px < r.x + 35 || px > r.x + r.size - 35 || py < r.y + 15 || py > r.y + r.size) return false;
   state.petCount += 1;
-  state.squishVel = 2.5; state.earWiggle = 1.0; state.happyTimer = 1.1;
+  state.squishVel = 2.6; state.earWiggle = 1.0; state.happyTimer = 1.3; state.blissEyeTimer = 1.1; state.sheenSweep = 1.0;
   state.petBubbleText = PET_LINES[(state.petCount - 1) % PET_LINES.length];
-  state.petBubbleTimer = 2.1;
+  state.petBubbleTimer = 2.2;
   playHappyYip();
-  spawnHearts(px, py - 24, 5);
-  spawnSparkleBurst(px, py - 10, 9, getCurrentScent().sparkle);
+  spawnHearts(px, py - 24, 6);
+  spawnSparkleBurst(px, py - 10, 10, getCurrentScent().sparkle);
+  if (app && typeof app.vibrate === 'function') app.vibrate();
+  return true;
+}
+
+export function tapRubberDuck(px, py, app) {
+  if (state.phase === 'celebrate') return false;
+  const pos = getDuckPosition();
+  if (Math.hypot(px - pos.x, py - pos.y) > 48) return false;
+  if (state.duck.bounce > 0.35) return true;
+  state.duck.bounce = 1.0;
+  state.duck.squeaks += 1;
+  playDuckSqueak();
+  spawnFoamBurst(pos.x - 10, pos.y - 14, 7);
+  spawnSparkleBurst(pos.x, pos.y - 18, 6, '#ffe169');
+  spawnPopText(pos.x - 8, pos.y - 34, state.duck.squeaks % 3 === 0 ? '嘎嘎超开心!' : '嘎嘎!', '#d97a16');
+  if (app && typeof app.vibrate === 'function') app.vibrate();
+  return true;
+}
+
+export function takeCelebratePhoto(app) {
+  if (state.phase !== 'celebrate') return false;
+  state.photoTakenCount += 1;
+  state.cameraFlash = 1.0;
+  state.squishVel = 3.1;
+  state.earWiggle = 1.0;
+  state.happyTimer = 1.8;
+  state.blissEyeTimer = 1.7;
+  state.sheenSweep = 1.0;
+  const lines = ['咔嚓！香香狗大片出炉！', '哇！这张萌化啦！', '美颜暴击，已定格！'];
+  state.petBubbleText = lines[(state.photoTakenCount - 1) % lines.length];
+  state.petBubbleTimer = 2.6;
+  playShutterSound();
+  const r = state.stageRect;
+  const cx = r.x + r.size * 0.5, cy = r.y + r.size * 0.42;
+  spawnSparkleBurst(cx, cy, 18, '#ffe169');
+  spawnConfettiBurst(cx, cy - 30, 18);
+  spawnHearts(cx, cy - 20, 6);
   if (app && typeof app.vibrate === 'function') app.vibrate();
   return true;
 }
@@ -938,6 +1056,15 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
   if (state.phase !== 'scrub' && state.phase !== 'rinse' && state.phase !== 'dry' && state.phase !== 'comb') return false;
   if (mudInitializedFor !== state.puppyIndex) {
     if (!buildMudForPuppy(state.puppyIndex, false)) return false;
+  }
+
+  // 点到或刷到浴缸小黄鸭触发互动嘎嘎！
+  const duckPos = getDuckPosition();
+  if (Math.hypot(px - duckPos.x, py - duckPos.y) <= (isTapBurst ? 48 : 34)) {
+    if (state.duck.bounce <= 0.15) {
+      tapRubberDuck(px, py, app);
+      if (isTapBurst) return true;
+    }
   }
 
   const rect = state.stageRect;
@@ -950,7 +1077,6 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
   }
 
   state.hasTouched = true;
-  // 首次在全屏详情动手指即开始极速计时！
   if (allowAutoAdvance && !state.timerRunning) state.timerRunning = true;
   state.pointerX = px;
   state.pointerY = py;
@@ -964,12 +1090,12 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
   if (dist > 1) {
     const targetTilt = Math.max(-0.42, Math.min(0.42, dx * 0.014));
     state.toolTilt += (targetTilt - state.toolTilt) * 0.35;
-    state.comboHeat = Math.min(1, state.comboHeat + 0.045);
+    state.comboHeat = Math.min(1, state.comboHeat + 0.05);
   }
 
   // ===== 第 1 步：香氛海绵搓泥 =====
   if (state.phase === 'scrub') {
-    const brushR = isTapBurst ? 70 : 50;
+    const brushR = isTapBurst ? 70 : (state.comboHeat > 0.6 ? 54 : 50);
     const hitMud = sampleTrackHasAlpha(mudTrackCtx, u, v, 4, 48);
     const cleanImg = assets.puppies[state.puppyIndex] && assets.puppies[state.puppyIndex].img;
     const scent = getCurrentScent();
@@ -992,9 +1118,10 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
           c.hp -= 1; c.wobble = 1.0;
           if (c.hp <= 0) {
             c.popped = true;
+            state.squishVel = 2.6;
             const cx = rect.x + c.u * rect.size, cy = rect.y + c.v * rect.size;
-            spawnSparkleBurst(cx, cy, 12, scent.sparkle);
-            spawnMudFlecks(cx, cy, 10);
+            spawnSparkleBurst(cx, cy, 14, scent.sparkle);
+            spawnMudFlecks(cx, cy, 12);
             spawnPopText(cx, cy - 16, c.kind === 'burr' ? '啵！苍耳掉啦' : '泥球搓爆啦！', '#d96628');
             playStepChime([680, 1020]);
           }
@@ -1005,15 +1132,17 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
     checkEyeSplash(u, v);
     checkTickleBelly(u, v, px, py);
     state.squishVel = Math.max(state.squishVel, hitMud ? 1.85 : 0.95);
-    state.happyTimer = Math.max(state.happyTimer, 0.45);
+    state.happyTimer = Math.max(state.happyTimer, 0.55);
     playScrubSound(hitMud);
 
     if (hitMud) {
-      spawnFoamBurst(px, py, isTapBurst ? 11 : 4);
+      const feverExtra = state.comboHeat > 0.65 ? 2 : 0;
+      spawnFoamBurst(px, py, (isTapBurst ? 11 : 4) + feverExtra);
       spawnMudFlecks(px, py, isTapBurst ? 6 : 2);
-      if (scent.petal && Math.random() < 0.35) spawnPetal(px, py);
-      else if (Math.random() < 0.22) spawnSparkleBurst(px, py, 2, scent.sparkle);
-      if (Math.random() < 0.25 || isTapBurst) playBubblePop(1 + state.comboHeat * 0.35);
+      if (scent.id === 'sakura' && Math.random() < 0.38) spawnPetal(px, py, '#ffa8c8');
+      else if (scent.id === 'peach' && Math.random() < 0.28) spawnHearts(px, py - 10, 1, '#ff9e66');
+      else if (Math.random() < 0.28) spawnSparkleBurst(px, py, 2, scent.sparkle);
+      if (Math.random() < 0.25 || isTapBurst) playBubblePop(1 + state.comboHeat * 0.42);
       vibrateThrottled(app, 110);
     } else if (Math.random() < 0.4 || isTapBurst) {
       spawnFoamBurst(px, py, isTapBurst ? 4 : 1);
@@ -1030,7 +1159,7 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (allowAutoAdvance && cleanRatio >= SCRUB_DONE_RATIO) enterRinseStage(app);
     }
   }
-  // ===== 第 2 步：手控 3D 花洒冲泡 =====
+  // ===== 第 2 步：手控 3D 花洒冲泡（水流滑落融泡 + 水花涟漪） =====
   else if (state.phase === 'rinse') {
     const brushR = isTapBurst ? 86 : 68;
     const hitFoam = sampleTrackHasAlpha(foamTrackCtx, u, v, 5, 38);
@@ -1038,9 +1167,13 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
 
     checkEyeSplash(u, v);
     state.squishVel = Math.max(state.squishVel, 1.3);
-    state.happyTimer = Math.max(state.happyTimer, 0.45);
+    state.happyTimer = Math.max(state.happyTimer, 0.5);
     playWaterSpraySound();
 
+    // 水花溅射 + 冲点涟漪环
+    if (isTapBurst || Math.random() < 0.45) {
+      spawnWaterRipple(px + (Math.random() - 0.5) * 28, py + (Math.random() - 0.5) * 22);
+    }
     for (let i = 0; i < (isTapBurst ? 10 : 5); i++) {
       state.droplets.push({
         x: px + (Math.random() - 0.5) * 48, y: py + (Math.random() - 0.5) * 34,
@@ -1049,7 +1182,11 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
         life: 0, maxLife: 0.48, gravity: 540,
       });
     }
-    if (hitFoam) vibrateThrottled(app, 120);
+    if (hitFoam) {
+      // 真实融化泡泡向下滑落入盆
+      spawnSlidingBubbles(px, py, isTapBurst ? 5 : 2);
+      vibrateThrottled(app, 120);
+    }
 
     const now = performance.now();
     if (hitFoam && (isTapBurst || now - state.lastProgressCheckAt > 90)) {
@@ -1061,15 +1198,17 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (rinseRatio >= RINSE_DONE_RATIO) triggerShakeToDry(app);
     }
   }
-  // ===== 第 3 步：3D 吹风机暖风吹干 =====
+  // ===== 第 3 步：3D 吹风机暖风吹干（双向风压 + 温暖上升蒸汽） =====
   else if (state.phase === 'dry') {
     const brushR = isTapBurst ? 90 : 72;
     const hitWet = sampleTrackHasAlpha(wetTrackCtx, u, v, 5, 22);
     eraseStroke(wetCtx, wetTrackCtx, fromU, fromV, dx, dy, steps, brushR, 0.94);
 
-    state.windPush = Math.max(-0.085, state.windPush - 0.032);
+    // 根据吹风机位置做真实双向风压偏摆
+    const sideDir = px >= rect.x + rect.size * 0.5 ? -1 : 1;
+    state.windPush = Math.max(-0.088, Math.min(0.088, state.windPush + sideDir * 0.032));
     state.squishVel = Math.max(state.squishVel, 1.15);
-    state.happyTimer = Math.max(state.happyTimer, 0.5);
+    state.happyTimer = Math.max(state.happyTimer, 0.55);
     playDryerWindSound();
 
     for (let i = 0; i < 4; i++) {
@@ -1086,6 +1225,7 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
         r: 3.5 + Math.random() * 3, color: 'rgba(218, 248, 255, 0.90)',
         life: 0, maxLife: 0.42, gravity: 240,
       });
+      if (Math.random() < 0.55) spawnSteamPuff(px + (Math.random() - 0.5) * 26, py - 10);
       if (Math.random() < 0.45) spawnSparkleBurst(px, py, 2, '#ffe88a');
       vibrateThrottled(app, 130);
     }
@@ -1101,32 +1241,36 @@ export function interactAtDesignPoint(px, py, isTapBurst, app, allowAutoAdvance 
       if (dryRatio >= DRY_DONE_RATIO) enterCombStage(app);
     }
   }
-  // ===== 第 4 步：3D 焦糖木柄气垫梳·顺毛抛光！ =====
+  // ===== 第 4 步：3D 焦糖木柄气垫梳·五声音阶顺毛抛光 + 丝滑扫光！ =====
   else if (state.phase === 'comb') {
     playCombBrushSound();
     state.squishVel = Math.max(state.squishVel, 1.35);
-    state.happyTimer = Math.max(state.happyTimer, 0.65);
+    state.happyTimer = Math.max(state.happyTimer, 0.75);
 
     const scent = getCurrentScent();
-    if (Math.random() < 0.45 || isTapBurst) {
+    if (Math.random() < 0.48 || isTapBurst) {
       spawnSparkleBurst(px, py, 2, scent.sparkle);
     }
 
+    const COMB_SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
     let doneCount = 0;
     let firstRemaining = null;
     for (const tf of state.tufts) {
       if (tf.done) { doneCount++; continue; }
       const d = Math.hypot(tf.u * SPRITE_SIZE - u, tf.v * SPRITE_SIZE - v);
-      if (d < 84) {
-        tf.smooth += isTapBurst ? 0.55 : Math.max(0.28, dist * 0.018);
+      if (d < 86) {
+        tf.smooth += isTapBurst ? 0.56 : Math.max(0.30, dist * 0.019);
         if (tf.smooth >= 1) {
           tf.done = true;
           doneCount++;
+          state.blissEyeTimer = Math.max(state.blissEyeTimer, 0.85);
+          state.sheenSweep = 1.0;
           const tx = rect.x + tf.u * rect.size, ty = rect.y + tf.v * rect.size;
-          spawnSparkleBurst(tx, ty, 12, '#ffe169');
+          spawnSparkleBurst(tx, ty, 14, '#ffe169');
           spawnHearts(tx, ty - 16, 2);
-          spawnPopText(tx, ty - 18, COMB_WORDS[doneCount % COMB_WORDS.length], '#c96f1e');
-          playStepChime([659.25 + doneCount * 55, 987.77 + doneCount * 60]);
+          spawnPopText(tx, ty - 18, COMB_WORDS[(doneCount - 1) % COMB_WORDS.length], '#c96f1e');
+          const note = COMB_SCALE[Math.min(COMB_SCALE.length - 1, doneCount - 1)];
+          playStepChime([note, note * 1.25]);
           vibrateThrottled(app, 90);
         }
       }
@@ -1200,13 +1344,54 @@ function spawnFoamBurst(x, y, count) {
   }
 }
 
-function spawnPetal(x, y) {
+function spawnSlidingBubbles(x, y, count) {
+  const sc = getCurrentScent();
+  for (let i = 0; i < count; i++) {
+    if (state.slidingBubbles.length > 42) state.slidingBubbles.shift();
+    state.slidingBubbles.push({
+      x: x + (Math.random() - 0.5) * 44, y: y + (Math.random() - 0.5) * 20,
+      vx: (Math.random() - 0.5) * 28, vy: 95 + Math.random() * 110,
+      r: 8 + Math.random() * 12, scent: sc, life: 0, maxLife: 0.72 + Math.random() * 0.3,
+    });
+  }
+}
+
+function spawnWaterRipple(x, y) {
+  if (state.waterRipples.length > 18) state.waterRipples.shift();
+  state.waterRipples.push({ x, y, r: 22 + Math.random() * 16, life: 0, maxLife: 0.38 });
+}
+
+function spawnSteamPuff(x, y) {
+  if (state.steamPuffs.length > 26) state.steamPuffs.shift();
+  state.steamPuffs.push({
+    x, y, vx: (Math.random() - 0.5) * 24, vy: -48 - Math.random() * 38,
+    r: 18 + Math.random() * 14, life: 0, maxLife: 0.85 + Math.random() * 0.35,
+  });
+}
+
+function spawnConfettiBurst(x, y, count) {
+  const palette = ['#ff7fa1', '#ffd23f', '#5ad2a6', '#62c8f5', '#ff9e5e', '#c68eff'];
+  for (let i = 0; i < count; i++) {
+    if (state.confetti.length > 72) state.confetti.shift();
+    const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.2;
+    const spd = 120 + Math.random() * 220;
+    state.confetti.push({
+      x: x + (Math.random() - 0.5) * 40, y: y + (Math.random() - 0.5) * 20,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 60,
+      w: 8 + Math.random() * 6, h: 4 + Math.random() * 4,
+      rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 12,
+      color: palette[i % palette.length], life: 0, maxLife: 1.2 + Math.random() * 0.6,
+    });
+  }
+}
+
+function spawnPetal(x, y, color = '#ffa8c8') {
   if (state.petals.length > 36) state.petals.shift();
   state.petals.push({
     x: x + (Math.random() - 0.5) * 30, y: y + (Math.random() - 0.5) * 20,
     vx: (Math.random() - 0.5) * 65, vy: -35 - Math.random() * 45,
     rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 5,
-    size: 8 + Math.random() * 5, life: 0, maxLife: 1.5,
+    color, size: 8 + Math.random() * 5, life: 0, maxLife: 1.5,
   });
 }
 
@@ -1233,18 +1418,26 @@ function spawnSparkleBurst(x, y, count, color) {
   }
 }
 
-function spawnHearts(x, y, count) {
+function spawnHearts(x, y, count, color = '#ff6f8c') {
   for (let i = 0; i < count; i++) {
     state.hearts.push({
       x: x + (Math.random() - 0.5) * 120, y: y + (Math.random() - 0.5) * 40,
       vy: -60 - Math.random() * 48, vx: (Math.random() - 0.5) * 38,
-      size: 14 + Math.random() * 10, life: 0, maxLife: 1.0 + Math.random() * 0.5,
+      color, size: 14 + Math.random() * 10, life: 0, maxLife: 1.0 + Math.random() * 0.5,
     });
   }
 }
 
 function spawnPopText(x, y, text, color) {
   state.popTexts.push({ x, y, text, color, life: 0, maxLife: 1.05 });
+}
+
+function triggerStageBanner(text, sub, color = '#2ea279', dur = 1.15) {
+  state.stageBanner.text = text;
+  state.stageBanner.sub = sub;
+  state.stageBanner.color = color;
+  state.stageBanner.timer = dur;
+  state.stageBanner.maxTimer = dur;
 }
 
 // ---------- 每帧物理与计时更新 ----------
@@ -1260,6 +1453,13 @@ export function stepCommonVisuals(dt, appRef) {
 
   state.windPush += (0 - state.windPush) * Math.min(1, dt * 8);
   state.comboHeat = Math.max(0, state.comboHeat - dt * 0.35);
+
+  if (state.duck.bounce > 0) state.duck.bounce = Math.max(0, state.duck.bounce - dt * 2.2);
+  if (state.stageBanner.timer > 0) state.stageBanner.timer = Math.max(0, state.stageBanner.timer - dt);
+  if (state.blissEyeTimer > 0) state.blissEyeTimer = Math.max(0, state.blissEyeTimer - dt);
+  if (state.sheenSweep > 0) state.sheenSweep = Math.max(0, state.sheenSweep - dt * 1.45);
+  if (state.cameraFlash > 0) state.cameraFlash = Math.max(0, state.cameraFlash - dt * 2.6);
+  if (state.scentBurstTimer > 0) state.scentBurstTimer = Math.max(0, state.scentBurstTimer - dt);
 
   if (state.happyTimer > 0) state.happyTimer = Math.max(0, state.happyTimer - dt);
   if (state.earWiggle > 0) state.earWiggle = Math.max(0, state.earWiggle - dt * 1.4);
@@ -1280,6 +1480,22 @@ export function stepCommonVisuals(dt, appRef) {
       d.vy += 680 * dt; d.u += (d.vx * dt) / SPRITE_SIZE; d.v += (d.vy * dt) / SPRITE_SIZE;
       d.rot += d.vr * dt; d.alpha = Math.max(0, d.alpha - dt * 1.3);
     }
+  }
+  for (let i = state.slidingBubbles.length - 1; i >= 0; i--) {
+    const sb = state.slidingBubbles[i]; sb.life += dt; sb.vy += 260 * dt; sb.x += sb.vx * dt; sb.y += sb.vy * dt;
+    if (sb.life >= sb.maxLife) state.slidingBubbles.splice(i, 1);
+  }
+  for (let i = state.waterRipples.length - 1; i >= 0; i--) {
+    const wr = state.waterRipples[i]; wr.life += dt;
+    if (wr.life >= wr.maxLife) state.waterRipples.splice(i, 1);
+  }
+  for (let i = state.steamPuffs.length - 1; i >= 0; i--) {
+    const st = state.steamPuffs[i]; st.life += dt; st.x += st.vx * dt + Math.sin(state.time * 3 + i) * 14 * dt; st.y += st.vy * dt;
+    if (st.life >= st.maxLife) state.steamPuffs.splice(i, 1);
+  }
+  for (let i = state.confetti.length - 1; i >= 0; i--) {
+    const cf = state.confetti[i]; cf.life += dt; cf.vy += 380 * dt; cf.vx *= 0.985; cf.x += cf.vx * dt; cf.y += cf.vy * dt; cf.rot += cf.vr * dt;
+    if (cf.life >= cf.maxLife) state.confetti.splice(i, 1);
   }
   for (let i = state.foam.length - 1; i >= 0; i--) {
     const f = state.foam[i]; f.life += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= 0.94; f.vy *= 0.94;
@@ -1330,7 +1546,7 @@ export function stepCommonVisuals(dt, appRef) {
   }
 }
 
-// ---------- 共享舞台渲染 ----------
+// ---------- 共享舞台渲染（V6 活体表情 + 浴缸小黄鸭 + 丝滑扫光 + 暖蒸汽 + 过场横幅） ----------
 export function drawBathroomStage(ctx, app, options = {}) {
   const { showGuideSponge = false, isCelebrate = false } = options;
 
@@ -1341,7 +1557,20 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
   }
 
-  for (const b of state.ambientBubbles) drawIridescentBubble(ctx, b.x, b.y, b.r, b.alpha);
+  // 香氛微光氛围底染（切换不同香氛时柔光呼应）
+  const curScent = getCurrentScent();
+  if (state.scentBurstTimer > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.28, state.scentBurstTimer * 0.4);
+    const sg = ctx.createRadialGradient(DESIGN_W * 0.5, DESIGN_H * 0.52, 40, DESIGN_W * 0.5, DESIGN_H * 0.52, 420);
+    sg.addColorStop(0, curScent.sparkle);
+    sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
+  }
+
+  for (const b of state.ambientBubbles) drawIridescentBubble(ctx, b.x, b.y, b.r, b.alpha, curScent);
 
   const size = isCelebrate ? 416 : 470;
   const rx = (DESIGN_W - size) * 0.5 - (isCelebrate ? 0 : 6);
@@ -1362,12 +1591,23 @@ export function drawBathroomStage(ctx, app, options = {}) {
   const slot = assets.puppies[state.puppyIndex];
   const cfg = getCurrentPuppy();
   const breath = Math.sin(state.time * 2.8) * 0.014;
-  const fluffBoost = state.fluffGlow * 0.03;
-  const sx = 1 + fluffBoost + state.squish * 0.08 - breath * 0.5;
-  const sy = 1 + fluffBoost - state.squish * 0.07 + breath;
+  const fluffBoost = state.fluffGlow * 0.035;
+  const sx = 1 + fluffBoost + state.squish * 0.085 - breath * 0.5;
+  const sy = 1 + fluffBoost - state.squish * 0.075 + breath;
+
+  // 第 3 步刚甩完水时带可爱的湿身小哆嗦，吹干后逐渐消失变得暖融融
+  const wetShiver = state.phase === 'dry' && state.stepPercent < 55
+    ? Math.sin(state.time * 46) * 0.012 * (1 - state.stepPercent / 55)
+    : 0;
   const wobble = state.phase === 'shaking'
     ? state.shakeAngle
-    : state.windPush + (state.happyTimer > 0 ? Math.sin(state.time * 18) * 0.025 : 0) + Math.sin(state.time * 10) * state.earWiggle * 0.045;
+    : state.windPush + wetShiver + (state.happyTimer > 0 ? Math.sin(state.time * 18) * 0.025 : 0) + Math.sin(state.time * 10) * state.earWiggle * 0.045;
+
+  // 第 1 步前 40% 脏泥阶段：头顶飘两缕可爱搞笑的泥巴小气息（洗干净就消失！）
+  if (!isCelebrate && state.phase === 'scrub' && state.stepPercent < 42) {
+    const stinkAlpha = Math.max(0, (1 - state.stepPercent / 42) * 0.55);
+    drawMudWispLines(ctx, anchorX, ry + size * 0.08, stinkAlpha);
+  }
 
   if (slot && slot.loaded && slot.img) {
     ctx.save();
@@ -1380,6 +1620,51 @@ export function drawBathroomStage(ctx, app, options = {}) {
     if (mudCanvas && state.phase === 'scrub') ctx.drawImage(mudCanvas, rx, ry, size, size);
     if (foamCanvas && (state.phase === 'scrub' || state.phase === 'rinse')) ctx.drawImage(foamCanvas, rx, ry, size, size);
     if (wetCanvas && state.phase === 'dry') ctx.drawImage(wetCanvas, rx, ry, size, size);
+
+    // 丝滑洗发水广告级高光扫掠（梳顺呆毛 / 通关 / 拍照时划过小狗毛发！）
+    if (state.sheenSweep > 0 && sheenCanvas) {
+      drawPuppySheenSweep(ctx, slot.img, rx, ry, size, state.sheenSweep);
+    }
+
+    // 软萌腮红（舒服搓澡/梳毛/通关摸头时自然泛红，不怼眼才出！）
+    if (cfg.eyes && cfg.eyes.length === 2 && state.eyeSquintTimer <= 0 && (state.happyTimer > 0 || isCelebrate)) {
+      const blushAlpha = isCelebrate ? 0.34 : Math.min(0.42, state.happyTimer * 0.55);
+      ctx.save();
+      for (const eye of cfg.eyes) {
+        const bx = rx + (eye.x + (eye.x < 0.5 ? -0.055 : 0.055)) * size;
+        const by = ry + (eye.y + 0.095) * size;
+        const br = size * 0.068;
+        const bg = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+        bg.addColorStop(0, `rgba(255, 128, 152, ${blushAlpha})`);
+        bg.addColorStop(1, 'rgba(255, 128, 152, 0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath(); ctx.ellipse(bx, by, br * 1.15, br * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 享受眯眼笑 (^ ^)（梳顺呆毛/摸头杀/拍照定格时露出弯弯月牙笑眼！）
+    if (state.blissEyeTimer > 0 && state.eyeSquintTimer <= 0 && cfg.eyes) {
+      const ba = Math.min(1, state.blissEyeTimer * 2.8);
+      ctx.save();
+      ctx.globalAlpha = ba;
+      for (const eye of cfg.eyes) {
+        const ex = rx + eye.x * size, ey = ry + eye.y * size, er = eye.r * size * 0.96;
+        const g = ctx.createRadialGradient(ex, ey, er * 0.25, ex, ey, er);
+        g.addColorStop(0, 'rgba(246, 214, 178, 0.90)');
+        g.addColorStop(0.7, 'rgba(238, 200, 160, 0.76)');
+        g.addColorStop(1, 'rgba(238, 200, 160, 0.0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#5c3114';
+        ctx.lineWidth = 4.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(ex, ey + er * 0.14, er * 0.44, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 第 1 步障碍物
     if (state.phase === 'scrub') {
@@ -1399,16 +1684,18 @@ export function drawBathroomStage(ctx, app, options = {}) {
             ctx.fill();
           }
           const bg = ctx.createRadialGradient(-4, -5, 2, 0, 0, c.r);
-          bg.addColorStop(0, '#8cc256'); bg.addColorStop(1, '#3e6625');
+          bg.addColorStop(0, '#96cf5f'); bg.addColorStop(1, '#3e6625');
           ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, 0, c.r * 0.85, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.beginPath(); ctx.arc(-4, -4, 3.5, 0, Math.PI * 2); ctx.fill();
         } else {
           ctx.fillStyle = 'rgba(42, 22, 8, 0.35)';
           ctx.beginPath(); ctx.ellipse(2, 5, c.r * 1.08, c.r * 0.85, 0, 0, Math.PI * 2); ctx.fill();
           const mg = ctx.createRadialGradient(-6, -7, 2, 0, 0, c.r * 1.15);
-          mg.addColorStop(0, '#8f5a30'); mg.addColorStop(0.55, '#593317'); mg.addColorStop(1, '#381e0b');
+          mg.addColorStop(0, '#9a6337'); mg.addColorStop(0.55, '#5c3518'); mg.addColorStop(1, '#381e0b');
           ctx.fillStyle = mg;
           ctx.beginPath(); ctx.arc(0, 0, c.r * 0.9, 0, Math.PI * 2); ctx.arc(-9, 5, c.r * 0.56, 0, Math.PI * 2); ctx.arc(10, 4, c.r * 0.52, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = 'rgba(255, 232, 200, 0.42)';
+          ctx.fillStyle = 'rgba(255, 232, 200, 0.45)';
           ctx.beginPath(); ctx.ellipse(-5, -6, 6, 3.2, -0.45, 0, Math.PI * 2); ctx.fill();
         }
         ctx.restore();
@@ -1424,34 +1711,50 @@ export function drawBathroomStage(ctx, app, options = {}) {
       }
     }
 
-    // 第 4 步：吹干后的可爱“炸毛小呆毛”（翘起来的卷卷毛簇，梳顺即消失发光！）
+    // 第 4 步：升级版立体毛绒炸毛呆毛（柔和渐变毛束 + 顺毛柔光圈 + 小星光）
     if (state.phase === 'comb') {
       for (const tf of state.tufts) {
         if (tf.done) continue;
         const tx = rx + tf.u * size, ty = ry + tf.v * size;
-        const shrink = Math.max(0.2, 1 - tf.smooth * 0.8);
-        const sway = Math.sin(state.time * 5 + tf.u * 10) * 0.14;
+        const shrink = Math.max(0.22, 1 - tf.smooth * 0.78);
+        const sway = Math.sin(state.time * 5.2 + tf.u * 10) * 0.14;
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 6 + tf.v * 9);
         ctx.save();
         ctx.translate(tx, ty);
         ctx.rotate(tf.angle + sway);
         ctx.scale(shrink, shrink);
-        // 翘起的 3 根可爱蓬松卷毛线条 + 柔光定位圈
-        ctx.strokeStyle = 'rgba(255, 240, 185, 0.72)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke();
 
-        ctx.strokeStyle = cfg.furColor || '#d9984e';
-        ctx.lineWidth = 5.5; ctx.lineCap = 'round';
-        for (const [ox, cy1, tx1, ty1] of [[-8, -12, -16, -24], [0, -16, 4, -30], [8, -11, 18, -22]]) {
+        // 柔和金光定位晕
+        const hg = ctx.createRadialGradient(0, -8, 4, 0, -8, 28);
+        hg.addColorStop(0, `rgba(255, 245, 198, ${0.42 + pulse * 0.25})`);
+        hg.addColorStop(1, 'rgba(255, 245, 198, 0)');
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.arc(0, -8, 28, 0, Math.PI * 2); ctx.fill();
+
+        // 立体毛簇暗部投影 + 主色卷毛 + 奶油高光毛尖
+        const furCol = cfg.furColor || '#d9984e';
+        for (const [ox, cy1, tx1, ty1, w] of [[-10, -14, -18, -26, 9], [0, -18, 4, -34, 11], [10, -12, 20, -24, 9]]) {
+          ctx.fillStyle = 'rgba(92, 52, 20, 0.22)';
           ctx.beginPath();
-          ctx.moveTo(ox, 6);
-          ctx.quadraticCurveTo(ox * 1.4, cy1, tx1, ty1);
-          ctx.stroke();
+          ctx.moveTo(ox - w * 0.5, 8);
+          ctx.quadraticCurveTo(ox * 1.45 - 3, cy1 + 2, tx1 + 2, ty1 + 2);
+          ctx.quadraticCurveTo(ox * 0.5 + w * 0.55, cy1 + 5, ox + w * 0.5, 8);
+          ctx.closePath(); ctx.fill();
+
+          ctx.fillStyle = furCol;
+          ctx.beginPath();
+          ctx.moveTo(ox - w * 0.5, 6);
+          ctx.quadraticCurveTo(ox * 1.45 - 3, cy1, tx1, ty1);
+          ctx.quadraticCurveTo(ox * 0.5 + w * 0.55, cy1 + 4, ox + w * 0.5, 6);
+          ctx.closePath(); ctx.fill();
         }
         // 高光毛丝
-        ctx.strokeStyle = 'rgba(255, 250, 236, 0.85)';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(0, 4); ctx.quadraticCurveTo(0, -14, 4, -27); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 252, 242, 0.9)';
+        ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-1, 3); ctx.quadraticCurveTo(-1, -15, 3, -29); ctx.stroke();
+
+        // 小指示星
+        drawFourPointStar(ctx, 18, -26, 6 + pulse * 3, '#fff5b8', 0.92);
         ctx.restore();
       }
     }
@@ -1494,13 +1797,48 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.restore();
   }
 
-  if (!isCelebrate) drawForegroundTubFoam(ctx, anchorX - 6, ry + size * 0.91);
+  // 前景浴缸泡泡 + 互动小黄鸭（点击/戳到会嘎嘎叫蹦跳！）
+  if (!isCelebrate) {
+    drawForegroundTubFoam(ctx, anchorX - 6, ry + size * 0.91);
+    const duckPos = getDuckPosition();
+    drawRubberDuck(ctx, duckPos.x, duckPos.y);
+  }
+
+  // 第 2 步花洒滑落融化泡泡 & 水花涟漪环
+  for (const sb of state.slidingBubbles) {
+    const a = Math.max(0, 1 - sb.life / sb.maxLife);
+    drawSculptedFoamBubble(ctx, sb.x, sb.y, sb.r * (0.65 + 0.35 * a), a * 0.85, sb.scent);
+  }
+  for (const wr of state.waterRipples) {
+    const p = wr.life / wr.maxLife;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (1 - p) * 0.72);
+    ctx.strokeStyle = '#d6f6ff';
+    ctx.lineWidth = Math.max(1.5, 4 * (1 - p));
+    ctx.beginPath(); ctx.ellipse(wr.x, wr.y, wr.r * (0.45 + p * 1.1), wr.r * (0.32 + p * 0.78), 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 第 3 步暖风蒸汽卷
+  for (const st of state.steamPuffs) {
+    const p = st.life / st.maxLife;
+    const a = Math.sin(p * Math.PI) * 0.42;
+    const rad = st.r * (0.75 + p * 0.85);
+    ctx.save();
+    ctx.globalAlpha = a;
+    const sg = ctx.createRadialGradient(st.x, st.y, 2, st.x, st.y, rad);
+    sg.addColorStop(0, 'rgba(255, 252, 245, 0.95)');
+    sg.addColorStop(1, 'rgba(255, 252, 245, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath(); ctx.arc(st.x, st.y, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 
   for (const f of state.foam) drawSculptedFoamBubble(ctx, f.x, f.y, f.r, Math.min(1, (1 - f.life / f.maxLife) * 1.5) * 0.88, f.scent);
   for (const pt of state.petals) {
     const a = Math.max(0, 1 - pt.life / pt.maxLife);
     ctx.save(); ctx.globalAlpha = a * 0.9; ctx.translate(pt.x, pt.y); ctx.rotate(pt.rot);
-    ctx.fillStyle = '#ffa8c8';
+    ctx.fillStyle = pt.color || '#ffa8c8';
     ctx.beginPath(); ctx.ellipse(0, 0, pt.size, pt.size * 0.55, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
@@ -1513,19 +1851,41 @@ export function drawBathroomStage(ctx, app, options = {}) {
     ctx.strokeStyle = '#fff5cc'; ctx.lineWidth = 4; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x + w.len, w.y); ctx.stroke(); ctx.restore();
   }
+  for (const cf of state.confetti) {
+    const a = Math.max(0, 1 - cf.life / cf.maxLife);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(cf.x, cf.y); ctx.rotate(cf.rot);
+    ctx.fillStyle = cf.color;
+    ctx.fillRect(-cf.w * 0.5, -cf.h * 0.5, cf.w, cf.h);
+    ctx.restore();
+  }
   for (const s of state.sparkles) drawFourPointStar(ctx, s.x, s.y, s.size * (0.6 + 0.4 * Math.max(0, 1 - s.life / s.maxLife)), s.color, Math.max(0, 1 - s.life / s.maxLife));
-  for (const h of state.hearts) drawHeart(ctx, h.x, h.y, h.size, '#ff6f8c', Math.max(0, 1 - h.life / h.maxLife));
+  for (const h of state.hearts) drawHeart(ctx, h.x, h.y, h.size, h.color || '#ff6f8c', Math.max(0, 1 - h.life / h.maxLife));
   for (const pt of state.popTexts) {
     ctx.save(); ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
-    app.drawFittedText(ctx, pt.text, pt.x, pt.y, 200, 30, { weight: '800', color: pt.color, maxSize: 22, minSize: 15 });
+    ctx.font = `800 22px ${app.font}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255, 252, 245, 0.94)';
+    ctx.strokeText(pt.text, pt.x, pt.y);
+    ctx.fillStyle = pt.color;
+    ctx.fillText(pt.text, pt.x, pt.y);
     ctx.restore();
   }
 
-  // 4 把 3D 粘土工具跟手绘制！
+  // 4 把 3D 粘土工具跟手绘制！（带高热连击光环）
   if (state.phase === 'scrub' || state.phase === 'rinse' || state.phase === 'dry' || state.phase === 'comb') {
     if (state.pointerDown) {
-      if (state.phase === 'scrub') draw3DSponge(ctx, state.pointerX + 20, state.pointerY - 14, state.toolTilt, 1.0);
-      else if (state.phase === 'rinse') draw3DShower(ctx, state.pointerX + 58, state.pointerY - 56, state.toolTilt, true);
+      if (state.phase === 'scrub') {
+        if (state.comboHeat > 0.55) {
+          ctx.save();
+          const hg = ctx.createRadialGradient(state.pointerX, state.pointerY, 10, state.pointerX, state.pointerY, 72);
+          hg.addColorStop(0, 'rgba(255, 244, 184, 0.48)');
+          hg.addColorStop(1, 'rgba(255, 244, 184, 0)');
+          ctx.fillStyle = hg;
+          ctx.beginPath(); ctx.arc(state.pointerX, state.pointerY, 72, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+        draw3DSponge(ctx, state.pointerX + 20, state.pointerY - 14, state.toolTilt, 1.0);
+      } else if (state.phase === 'rinse') draw3DShower(ctx, state.pointerX + 58, state.pointerY - 56, state.toolTilt, true);
       else if (state.phase === 'dry') draw3DDryer(ctx, state.pointerX + 82, state.pointerY - 10, state.toolTilt, true);
       else if (state.phase === 'comb') draw3DComb(ctx, state.pointerX + 26, state.pointerY - 16, state.toolTilt, true);
     } else if (showGuideSponge) {
@@ -1541,8 +1901,26 @@ export function drawBathroomStage(ctx, app, options = {}) {
     }
   }
 
-  // 情绪气泡 / 彩蛋提示
-  if (!isCelebrate && state.reactionTimer > 0 && state.reactionText) {
+  // 情绪气泡 / 彩蛋提示 / 阶段达成横幅（非阻塞高光！）
+  if (!isCelebrate && state.stageBanner.timer > 0 && state.stageBanner.text) {
+    const p = 1 - state.stageBanner.timer / state.stageBanner.maxTimer;
+    const easeIn = Math.min(1, p * 6.5);
+    const fadeOut = Math.min(1, state.stageBanner.timer * 3.5);
+    const sc = 0.82 + 0.18 * easeIn;
+    const by = ry - 38;
+    ctx.save();
+    ctx.globalAlpha = fadeOut;
+    ctx.translate(DESIGN_W * 0.5, by);
+    ctx.scale(sc, sc);
+    drawRoundedPill(ctx, 0, 0, 440, 64, state.stageBanner.color, '#fffdf5', 3.5, true);
+    drawFourPointStar(ctx, -184, -4, 12, '#ffe882', 1);
+    drawFourPointStar(ctx, 184, -4, 12, '#ffe882', 1);
+    app.drawFittedText(ctx, state.stageBanner.text, 0, -9, 340, 26, { weight: '900', color: '#fffdf7', maxSize: 23, minSize: 16 });
+    if (state.stageBanner.sub) {
+      app.drawFittedText(ctx, state.stageBanner.sub, 0, 16, 350, 18, { weight: '700', color: 'rgba(255, 250, 232, 0.95)', maxSize: 15, minSize: 12 });
+    }
+    ctx.restore();
+  } else if (!isCelebrate && state.reactionTimer > 0 && state.reactionText) {
     const a = Math.min(1, state.reactionTimer * 2.5), ty = ry - 26;
     ctx.save(); ctx.globalAlpha = a;
     drawRoundedPill(ctx, DESIGN_W * 0.5, ty, 376, 52, state.reactionGood ? '#fff0f5' : '#fff0ec', state.reactionGood ? '#eb6b8c' : '#d95b4b', 3, true);
@@ -1559,11 +1937,91 @@ export function drawBathroomStage(ctx, app, options = {}) {
   }
 
   if (isCelebrate) {
-    const bubbleText = state.petBubbleTimer > 0 && state.petBubbleText ? state.petBubbleText : '点我摸摸头，还能换小配饰哦！';
+    const bubbleText = state.petBubbleTimer > 0 && state.petBubbleText ? state.petBubbleText : '点我摸摸头，戴上配饰拍美照！';
     const by = ry - 12;
     ctx.save();
-    drawRoundedPill(ctx, DESIGN_W * 0.5, by, 388, 48, 'rgba(255, 251, 240, 0.96)', '#c27b3c', 2.5, true);
-    app.drawFittedText(ctx, bubbleText, DESIGN_W * 0.5, by, 352, 30, { weight: '700', color: '#7a3f15', maxSize: 21, minSize: 14 });
+    drawRoundedPill(ctx, DESIGN_W * 0.5, by, 408, 48, 'rgba(255, 251, 240, 0.96)', '#c27b3c', 2.5, true);
+    app.drawFittedText(ctx, bubbleText, DESIGN_W * 0.5, by, 372, 30, { weight: '700', color: '#7a3f15', maxSize: 20, minSize: 14 });
+    ctx.restore();
+  }
+
+  // 咔嚓拍照闪光灯定格特效
+  if (state.cameraFlash > 0.01) {
+    ctx.save();
+    ctx.fillStyle = `rgba(255, 253, 246, ${Math.min(0.85, state.cameraFlash * 0.85)})`;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
+  }
+}
+
+function drawMudWispLines(ctx, cx, topY, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = '#8b6240';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  for (const ox of [-58, 52]) {
+    const t = state.time * 2.4 + (ox > 0 ? 1.5 : 0);
+    const driftY = (t % 1.4) * 26;
+    ctx.beginPath();
+    ctx.moveTo(cx + ox, topY + 22 - driftY);
+    ctx.bezierCurveTo(
+      cx + ox - 12, topY + 8 - driftY,
+      cx + ox + 12, topY - 8 - driftY,
+      cx + ox - 4, topY - 24 - driftY
+    );
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPuppySheenSweep(ctx, cleanImg, rx, ry, size, progressLeft) {
+  if (!sheenCtx || !cleanImg) return;
+  const p = 1 - progressLeft; // 0 -> 1
+  sheenCtx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+  sheenCtx.save();
+  sheenCtx.globalCompositeOperation = 'source-over';
+  const sx = -180 + p * (SPRITE_SIZE + 360);
+  const g = sheenCtx.createLinearGradient(sx - 75, 0, sx + 75, 160);
+  g.addColorStop(0, 'rgba(255, 250, 224, 0)');
+  g.addColorStop(0.5, 'rgba(255, 252, 232, 0.72)');
+  g.addColorStop(1, 'rgba(255, 250, 224, 0)');
+  sheenCtx.fillStyle = g;
+  sheenCtx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+  sheenCtx.globalCompositeOperation = 'destination-in';
+  sheenCtx.drawImage(cleanImg, 0, 0, SPRITE_SIZE, SPRITE_SIZE);
+  sheenCtx.restore();
+  ctx.drawImage(sheenCanvas, rx, ry, size, size);
+}
+
+export function getDuckPosition() {
+  // 直接绑定在 bg-bath.jpg 浴缸右缘已有的 3D 皮克斯小黄鸭位置，零画风割裂！
+  return { x: 534, y: 978 };
+}
+
+function drawRubberDuck(ctx, x, y) {
+  // 平时在 3D 小黄鸭头顶闪一颗极轻的小星光提示可点；戳中时爆出清脆涟漪圈 + 音符！
+  const glint = 0.5 + 0.5 * Math.sin(state.time * 3.4);
+  drawFourPointStar(ctx, x + 22, y - 42, 6 + glint * 3.5, '#fff6b8', 0.35 + glint * 0.45);
+
+  if (state.duck.bounce > 0.02) {
+    const p = 1 - state.duck.bounce; // 0 -> 1
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, state.duck.bounce * 0.9);
+    ctx.strokeStyle = '#fff5b8';
+    ctx.lineWidth = 4 * state.duck.bounce;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 12, 34 + p * 44, 18 + p * 24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 可爱跳跃小音符
+    const ny = y - 46 - p * 34;
+    const nx = x + 16 + Math.sin(p * Math.PI * 2) * 8;
+    ctx.fillStyle = '#ff9b38';
+    ctx.strokeStyle = '#fffdf7';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(nx, ny, 7, 5.2, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(nx + 5, ny - 2); ctx.lineTo(nx + 5, ny - 22); ctx.lineTo(nx + 16, ny - 18); ctx.stroke();
     ctx.restore();
   }
 }
@@ -1625,10 +2083,9 @@ function draw3DDryer(ctx, x, y, tilt, blowing) {
 function draw3DComb(ctx, x, y, tilt, brushing) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(-0.22 + tilt * 0.6);
   if (brushing) {
-    // 梳毛柔顺金光拖尾
-    const g = ctx.createRadialGradient(-20, 10, 6, -20, 10, 52);
-    g.addColorStop(0, 'rgba(255, 246, 195, 0.65)'); g.addColorStop(1, 'rgba(255, 246, 195, 0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(-20, 10, 52, 0, Math.PI * 2); ctx.fill();
+    const g = ctx.createRadialGradient(-20, 10, 6, -20, 10, 56);
+    g.addColorStop(0, 'rgba(255, 246, 195, 0.70)'); g.addColorStop(1, 'rgba(255, 246, 195, 0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(-20, 10, 56, 0, Math.PI * 2); ctx.fill();
   }
   if (assets.tools.comb.loaded && assets.tools.comb.img) {
     ctx.shadowColor = 'rgba(100, 56, 24, 0.28)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 8;
@@ -1642,28 +2099,64 @@ export function drawPuppyAccessory(ctx, rx, ry, size, cfg, accId) {
   if (accId === 'flower') {
     const fx = rx + (cfg.headTop.x - 0.14) * size, fy = ry + (cfg.headTop.y + 0.04) * size, sc = size / 420;
     ctx.translate(fx, fy); ctx.scale(sc, sc);
-    for (let i = 0; i < 5; i++) { const ang = (i * Math.PI * 2) / 5; ctx.fillStyle = '#ff6b81'; ctx.beginPath(); ctx.arc(Math.cos(ang) * 14, Math.sin(ang) * 14, 12, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = '#ffe169'; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowColor = 'rgba(120, 42, 54, 0.25)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    // 小绿叶
+    ctx.fillStyle = '#5bb85d';
+    ctx.beginPath(); ctx.ellipse(-18, 12, 12, 6, -0.5, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 5; i++) {
+      const ang = (i * Math.PI * 2) / 5;
+      const px = Math.cos(ang) * 14, py = Math.sin(ang) * 14;
+      const pg = ctx.createRadialGradient(px - 3, py - 3, 2, px, py, 13);
+      pg.addColorStop(0, '#ff9cb0'); pg.addColorStop(1, '#f25573');
+      ctx.fillStyle = pg;
+      ctx.beginPath(); ctx.arc(px, py, 12.5, 0, Math.PI * 2); ctx.fill();
+    }
+    const cg = ctx.createRadialGradient(-3, -3, 2, 0, 0, 11);
+    cg.addColorStop(0, '#fff4a3'); cg.addColorStop(1, '#f5b82e');
+    ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(0, 0, 10.5, 0, Math.PI * 2); ctx.fill();
   } else if (accId === 'shades' && cfg.eyes && cfg.eyes.length === 2) {
     const e0 = cfg.eyes[0], e1 = cfg.eyes[1];
     const lx = rx + e0.x * size, ly = ry + e0.y * size, rx2 = rx + e1.x * size, ry2 = ry + e1.y * size;
-    const lensW = (rx2 - lx) * 0.44, lensH = lensW * 0.72, lw = Math.max(2, (size / 420) * 4);
-    ctx.fillStyle = '#1f232b'; ctx.strokeStyle = '#ffd859'; ctx.lineWidth = lw;
+    const lensW = (rx2 - lx) * 0.46, lensH = lensW * 0.72, lw = Math.max(2, (size / 420) * 4.2);
+    ctx.shadowColor = 'rgba(20, 18, 28, 0.30)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    const lg = ctx.createLinearGradient(0, ly - lensH * 0.5, 0, ly + lensH * 0.5);
+    lg.addColorStop(0, '#343b4a'); lg.addColorStop(1, '#14171f');
+    ctx.fillStyle = lg; ctx.strokeStyle = '#ffd859'; ctx.lineWidth = lw;
     ctx.beginPath(); ctx.roundRect(lx - lensW * 0.52, ly - lensH * 0.5, lensW, lensH, lensH * 0.36); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.roundRect(rx2 - lensW * 0.48, ry2 - lensH * 0.5, lensW, lensH, lensH * 0.36); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(lx + lensW * 0.48, ly - lw); ctx.lineTo(rx2 - lensW * 0.48, ry2 - lw); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = 'rgba(255,255,255,0.52)'; ctx.lineWidth = lw; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(lx - lensW * 0.28, ly - lensH * 0.24); ctx.lineTo(lx + lensW * 0.05, ly + lensH * 0.18); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(rx2 - lensW * 0.24, ry2 - lensH * 0.24); ctx.lineTo(rx2 + lensW * 0.08, ry2 + lensH * 0.18); ctx.stroke();
   } else if (accId === 'cap') {
     const cx = rx + cfg.headTop.x * size, cy = ry + cfg.headTop.y * size, sc = size / 420;
     ctx.translate(cx, cy); ctx.scale(sc, sc);
-    const g = ctx.createLinearGradient(0, -54, 0, 20); g.addColorStop(0, '#ffbdd0'); g.addColorStop(1, '#ff8fab');
-    ctx.fillStyle = g; ctx.strokeStyle = '#d45a78'; ctx.lineWidth = 3.5;
+    ctx.shadowColor = 'rgba(130, 54, 78, 0.22)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    const g = ctx.createLinearGradient(0, -56, 0, 20); g.addColorStop(0, '#ffd0de'); g.addColorStop(0.55, '#ffa1ba'); g.addColorStop(1, '#eb7192');
+    ctx.fillStyle = g; ctx.strokeStyle = '#c84d6c'; ctx.lineWidth = 3.2;
     ctx.beginPath(); ctx.ellipse(0, -14, 72, 42, 0, Math.PI, Math.PI * 2); ctx.quadraticCurveTo(78, 12, 0, 14); ctx.quadraticCurveTo(-78, 12, -72, -14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
     for (const [px, py] of [[-36, -24], [0, -34], [36, -22], [-18, -12], [20, -10]]) { ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill(); }
-    ctx.strokeStyle = '#fff5f8'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-66, 6); ctx.quadraticCurveTo(0, 18, 66, 6); ctx.stroke();
+    // 蓬松蕾丝花边
+    ctx.fillStyle = '#fff5f8';
+    for (let i = -5; i <= 5; i++) {
+      ctx.beginPath(); ctx.arc(i * 12.5, 9 + Math.cos(i * 0.28) * 5, 7.5, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (accId === 'bowtie') {
+    const cx = rx + 0.50 * size, cy = ry + 0.63 * size, sc = size / 420;
+    ctx.translate(cx, cy); ctx.scale(sc, sc);
+    ctx.shadowColor = 'rgba(110, 28, 36, 0.28)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    const bg = ctx.createLinearGradient(-34, -18, 34, 18);
+    bg.addColorStop(0, '#ff647f'); bg.addColorStop(1, '#d63352');
+    ctx.fillStyle = bg; ctx.strokeStyle = '#8c1d34'; ctx.lineWidth = 3;
+    // 左翼 & 右翼
+    ctx.beginPath(); ctx.moveTo(-4, 0); ctx.quadraticCurveTo(-36, -24, -36, 0); ctx.quadraticCurveTo(-36, 24, -4, 0); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4, 0); ctx.quadraticCurveTo(36, -24, 36, 0); ctx.quadraticCurveTo(36, 24, 4, 0); ctx.fill(); ctx.stroke();
+    // 中间金扣
+    ctx.fillStyle = '#ffd859';
+    ctx.beginPath(); ctx.roundRect(-10, -10, 20, 20, 7); ctx.fill(); ctx.stroke();
   }
   ctx.restore();
 }
@@ -1694,11 +2187,13 @@ function drawForegroundTubFoam(ctx, cx, baseY) {
   ctx.restore();
 }
 
-function drawIridescentBubble(ctx, x, y, r, alpha) {
+function drawIridescentBubble(ctx, x, y, r, alpha, scent) {
   ctx.save(); ctx.globalAlpha = alpha;
   const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-  g.addColorStop(0, 'rgba(255,255,255,0.65)'); g.addColorStop(0.65, 'rgba(255,235,245,0.18)');
-  g.addColorStop(0.88, 'rgba(180,235,255,0.38)'); g.addColorStop(1, 'rgba(255,255,255,0.75)');
+  g.addColorStop(0, 'rgba(255,255,255,0.68)');
+  g.addColorStop(0.65, scent ? scent.bubbleEdge : 'rgba(255,235,245,0.18)');
+  g.addColorStop(0.88, scent ? scent.bubbleRim : 'rgba(180,235,255,0.38)');
+  g.addColorStop(1, 'rgba(255,255,255,0.75)');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   ctx.beginPath(); ctx.ellipse(x - r * 0.32, y - r * 0.32, r * 0.24, r * 0.14, -0.6, 0, Math.PI * 2); ctx.fill();
